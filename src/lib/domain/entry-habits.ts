@@ -7,6 +7,8 @@ export interface EntryHabit {
   type: TransactionType;
   categoryId: string;
   note: string;
+  /** The wallet this entry usually comes from. Only pinned shortcuts carry one. */
+  accountId?: string | null;
 }
 
 /** Stable identifier for linking an Add-again chip cleanly through `?habit=`. */
@@ -83,4 +85,23 @@ export function learnEntryHabits(transactions: readonly EntryHabitLine[], catego
     const winner = [...group.choices.values()].find(choice => choice.count >= 3 && choice.count * 4 >= group.total * 3);
     return winner ? [winner.habit] : [];
   });
+}
+
+/**
+ * Put pinned shortcuts first, then the learned habits, without showing a twin.
+ *
+ * A shortcut and a learned habit with the same type, currency and amount share a
+ * key and would link to the same Add screen, so the pinned one wins: it carries
+ * the wallet the person chose.
+ */
+export function mergeEntryHabits(pinned: readonly EntryHabit[], learned: readonly EntryHabit[]): EntryHabit[] {
+  const seen = new Set<string>();
+  const merged: EntryHabit[] = [];
+  for (const habit of [...pinned, ...learned]) {
+    const key = entryHabitKey(habit);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(habit);
+  }
+  return merged;
 }

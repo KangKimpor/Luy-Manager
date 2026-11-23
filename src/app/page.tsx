@@ -8,10 +8,11 @@ import { isDemoMode } from "@/lib/auth";
 import { accountLookup, listAccountBalances } from "@/lib/data/accounts";
 import { loadDashboardLedger } from "@/lib/data/dashboard";
 import { categoryLookup } from "@/lib/data/reference";
+import { listEntryShortcuts } from "@/lib/data/shortcuts";
 import { listEntryHabitLines } from "@/lib/data/transactions";
 import { otherCurrency, readDisplayCurrency } from "@/lib/display-currency";
 import { summarizeCurrencyPockets, summarizeNetWorth } from "@/lib/domain/accounts";
-import { learnEntryHabits } from "@/lib/domain/entry-habits";
+import { learnEntryHabits, mergeEntryHabits } from "@/lib/domain/entry-habits";
 import {
   dailySpendingBreakdown,
   spendingByCategory,
@@ -34,7 +35,7 @@ export default async function DashboardPage(props: {
   const period = monthFromParam(month);
 
   const ratePromise = loadUsdKhrRate();
-  const [displayCurrency, snapshot, accounts, categories, lookup, habitHistory, ledger] =
+  const [displayCurrency, snapshot, accounts, categories, lookup, habitHistory, shortcuts, ledger] =
     await Promise.all([
       readDisplayCurrency(),
       ratePromise,
@@ -42,6 +43,7 @@ export default async function DashboardPage(props: {
       categoryLookup(),
       accountLookup(),
       listEntryHabitLines(200),
+      listEntryShortcuts(),
       loadDashboardLedger(period, ratePromise.then((s) => s.rate)),
     ]);
 
@@ -59,7 +61,7 @@ export default async function DashboardPage(props: {
   const cashFlow = summarizeCashFlow(transactions, displayCurrency, rate);
   const dailyBreakdown = dailySpendingBreakdown(transactions, period, displayCurrency, rate);
   const categoryTotals = spendingByCategory(transactions, displayCurrency, rate);
-  const habits = learnEntryHabits(habitHistory, Object.values(categories));
+  const habits = mergeEntryHabits(shortcuts, learnEntryHabits(habitHistory, Object.values(categories)));
 
   const previous = shiftMonth(period, -1);
   const next = shiftMonth(period, 1);

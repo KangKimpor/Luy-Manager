@@ -5,8 +5,9 @@ import { isDemoMode } from "@/lib/auth";
 import { listActiveAccountBalances } from "@/lib/data/accounts";
 import { calendarDate, validTimezone } from "@/lib/calendar";
 import { getProfile, listCategories } from "@/lib/data/reference";
+import { listEntryShortcuts } from "@/lib/data/shortcuts";
 import { listEntryHabitLines } from "@/lib/data/transactions";
-import { countCategoryUsage, entryHabitKey, learnEntryHabits, resolveEntryHabit } from "@/lib/domain/entry-habits";
+import { countCategoryUsage, entryHabitKey, learnEntryHabits, mergeEntryHabits, resolveEntryHabit } from "@/lib/domain/entry-habits";
 import { loadUsdKhrRate } from "@/lib/rates/repository";
 import { AppLink as Link } from "@/components/app-link";
 
@@ -26,13 +27,14 @@ export default async function AddTransactionPage({
   searchParams: Promise<{ type?: string; habit?: string }>;
 }) {
   const { type, habit } = await searchParams;
-  const [accounts, categories, { rate }, profile, history] = await Promise.all([
+  const [accounts, categories, { rate }, profile, history, shortcuts] = await Promise.all([
     listActiveAccountBalances(),
     listCategories(),
     loadUsdKhrRate(),
     getProfile(),
     // shortcut: learn from the latest 200 entries using slim habit columns.
     listEntryHabitLines(200),
+    listEntryShortcuts(),
   ]);
 
   if (accounts.length === 0) {
@@ -53,7 +55,7 @@ export default async function AddTransactionPage({
     );
   }
 
-  const habits = learnEntryHabits(history, categories);
+  const habits = mergeEntryHabits(shortcuts, learnEntryHabits(history, categories));
   const categoryUsage = countCategoryUsage(history);
   const resolvedHabit = resolveEntryHabit(habits, habit);
   const initialHabit =

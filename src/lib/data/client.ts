@@ -106,6 +106,9 @@ export const LEDGER_LINE_COLUMNS =
 export const ENTRY_HABIT_COLUMNS =
   "type, amount, currency, category_id, notes";
 
+export const ENTRY_SHORTCUT_COLUMNS =
+  "type, amount, currency, note, category_id, account_id";
+
 export const CATEGORY_COLUMNS =
   "id, user_id, parent_id, name, icon, color, applies_to, is_system, sort_order";
 

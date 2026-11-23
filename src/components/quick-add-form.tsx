@@ -99,8 +99,12 @@ export function QuickAddForm({
   onNoteChange,
 }: QuickAddFormProps) {
   const { date, selectDate, rate, ratePending, dateError } = useEntryDate(initialDate, initialRate, readOnly);
+  // A pinned shortcut names its wallet. It is only honoured while the wallet still
+  // exists in the shortcut's currency, since a KHR amount cannot post to a USD account.
   const prefilledAccount = initialHabit
-    ? accounts.find((account) => account.currency === initialHabit.amount.currency)
+    ? accounts.find(
+        (account) => account.accountId === initialHabit.accountId && account.currency === initialHabit.amount.currency,
+      ) ?? accounts.find((account) => account.currency === initialHabit.amount.currency)
     : undefined;
   const matchedHabit = initialHabit && initialHabit.type === type && prefilledAccount ? initialHabit : null;
 

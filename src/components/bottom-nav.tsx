@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
 
 import { Plus } from "@/components/app-icon";
@@ -57,7 +57,7 @@ export function BottomNav() {
       aria-label="Main"
       className={cn("floating-dock app-chrome-nav lg:hidden", collapsed && "is-collapsed")}
     >
-      <div className="tab-capsule">
+      <div className="tab-capsule" style={{ "--tab-count": MAIN_NAV.length } as CSSProperties}>
         <span
           className="tab-indicator"
           aria-hidden="true"

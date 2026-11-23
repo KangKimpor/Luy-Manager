@@ -3,6 +3,7 @@ import { ChartNoAxesColumn, ExpenseList, House, PieChart, Settings, Wallet } fro
 export const MAIN_NAV = [
   { href: "/", label: "Home", icon: House },
   { href: "/transactions", label: "Activity", icon: ExpenseList },
+  { href: "/accounts", label: "Accounts", icon: Wallet },
   { href: "/budgets", label: "Budgets", icon: PieChart },
   { href: "/reports", label: "Insights", icon: ChartNoAxesColumn },
 ] as const;

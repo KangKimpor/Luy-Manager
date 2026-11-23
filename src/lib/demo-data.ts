@@ -8,6 +8,7 @@ import { CATEGORY_CATALOG } from "@/lib/domain/categories";
  * dollars and riel, e-wallet top-ups, a credit card carrying a balance.
  */
 
+import type { EntryHabit } from "@/lib/domain/entry-habits";
 import type { AccountBalance, Budget, Category, Transaction } from "@/lib/domain/types";
 import { convert, exchangeRate, money } from "@/lib/money";
 
@@ -150,6 +151,11 @@ export const DEMO_CATEGORIES: Category[] = CATEGORY_CATALOG.map(([name, icon, gr
   appliesTo: name === "Refund" ? ["income", "refund"] : [group === "Income" ? "income" : group === "Adjustments" ? "adjustment" : "expense"],
   isSystem: true, sortOrder: index,
 }));
+/** Sample pinned shortcut, so the strip shows one in demo mode too. */
+export const DEMO_ENTRY_SHORTCUTS: EntryHabit[] = [
+  { amount: money(600_000, "KHR"), type: "expense", categoryId: "cat-drinks", note: "Coffee", accountId: "acc-cash-khr" },
+];
+
 export const CATEGORY_LOOKUP: Record<string, Category> = Object.fromEntries(
   DEMO_CATEGORIES.map((category) => [category.id, category]),
 );

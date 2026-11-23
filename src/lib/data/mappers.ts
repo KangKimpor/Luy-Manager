@@ -15,7 +15,8 @@
  * Pure functions with no IO, so they are unit-testable without a database.
  */
 
-import { type CurrencyCode, isCurrencyCode } from "@/lib/money";
+import type { EntryHabit } from "@/lib/domain/entry-habits";
+import { type CurrencyCode, isCurrencyCode, money } from "@/lib/money";
 
 import {
   ACCOUNT_TYPES,
@@ -309,6 +310,18 @@ export function toEntryHabitLine(row: Row): EntryHabitLine {
     currency: currency(row, "currency"),
     categoryId: nullableStr(row, "category_id"),
     notes: nullableStr(row, "notes"),
+  };
+}
+
+/** A pinned shortcut row, as the same shape the learned habits have. */
+export function toEntryShortcut(row: Row): EntryHabit {
+  return {
+    // Built with money() so a bad amount fails here, not on screen.
+    amount: money(minorUnits(row, "amount"), currency(row, "currency")),
+    type: enumValue<TransactionType>(row, "type", TRANSACTION_TYPES),
+    categoryId: str(row, "category_id"),
+    note: str(row, "note"),
+    accountId: nullableStr(row, "account_id"),
   };
 }
 

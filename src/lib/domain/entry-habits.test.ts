@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { DEMO_ACCOUNTS, DEMO_CATEGORIES, DEMO_TRANSACTIONS } from "@/lib/demo-data";
 import { money } from "@/lib/money";
 import type { Transaction } from "./types";
-import { amountToRawString, countCategoryUsage, entryHabitKey, learnEntryHabits, resolveEntryHabit } from "./entry-habits";
+import { amountToRawString, countCategoryUsage, entryHabitKey, learnEntryHabits, mergeEntryHabits, resolveEntryHabit } from "./entry-habits";
 import { quickEntryAccounts } from "./entry-choices";
 
 function coffee(overrides: Partial<Transaction> = {}): Transaction {
@@ -63,4 +63,22 @@ test("quick entry offers ABA checking in both currencies ahead of savings or oth
   expect(quickEntryAccounts([savings, { ...usd, name: "ABA Dollar Checking Accounts" }, { ...khr, name: "ABA Riel Checking Account" }], "savings").map(account => account.accountId)).toEqual([usd.accountId, khr.accountId]);
   expect(quickEntryAccounts([{ ...usd, isActive: false }, khr], usd.accountId).map(account => account.accountId)).toEqual([khr.accountId]);
   expect(quickEntryAccounts([], "")).toEqual([]);
+});
+
+test("pinned shortcuts lead the strip and replace a learned twin without duplicating it", () => {
+  const coffee = { amount: money(600_000, "KHR"), type: "expense" as const, categoryId: "cat-drinks", note: "Coffee", accountId: "acc-cash-khr" };
+  const learnedTwin = { ...coffee, accountId: undefined, note: "Iced coffee" };
+  const other = { amount: money(250, "USD"), type: "expense" as const, categoryId: "cat-food", note: "Lunch" };
+
+  const merged = mergeEntryHabits([coffee], [other, learnedTwin]);
+
+  expect(merged).toEqual([coffee, other]);
+  expect(merged[0].accountId).toBe("acc-cash-khr");
+});
+
+test("a pinned 6,000 riel coffee keys and keypads like a learned habit", () => {
+  const coffee = { amount: money(600_000, "KHR"), type: "expense" as const, categoryId: "cat-drinks", note: "Coffee" };
+  expect(entryHabitKey(coffee)).toBe("expense:KHR:600000");
+  expect(amountToRawString(coffee.amount)).toBe("6000");
+  expect(resolveEntryHabit(mergeEntryHabits([coffee], []), "expense:KHR:600000")).toEqual(coffee);
 });

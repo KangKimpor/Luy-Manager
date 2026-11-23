@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { isFormRoute, isNavActive, MAIN_NAV, SIDEBAR_NAV } from "./navigation";
 
 describe("navigation", () => {
-  it("puts Home, Activity, Budgets and Insights in the mobile tab dock", () => {
-    expect(MAIN_NAV.map((item) => item.label)).toEqual(["Home", "Activity", "Budgets", "Insights"]);
+  it("puts Home, Activity, Accounts, Budgets and Insights in the mobile tab dock", () => {
+    expect(MAIN_NAV.map((item) => item.label)).toEqual(["Home", "Activity", "Accounts", "Budgets", "Insights"]);
     expect(SIDEBAR_NAV.map((item) => item.label)).toEqual([
       "Home",
       "Activity",
