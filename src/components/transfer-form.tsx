@@ -12,6 +12,7 @@ import {
   truncateForCurrency,
 } from "@/components/amount-keypad";
 import { HorizontalChoiceRow } from "@/components/entry-choice-picker";
+import { confirmSaved } from "@/components/haptics";
 import { TransactionDateField } from "@/components/transaction-date-field";
 import { useEntryDate } from "@/components/use-entry-date";
 import { calendarDate, isCalendarDate, transactionDate } from "@/lib/calendar";
@@ -213,6 +214,7 @@ export function TransferForm({
       }
 
       setSaved(describeTransfer(plan));
+      confirmSaved();
       setRaw("");
       setReceivedRaw("");
       updateNote("");
@@ -284,7 +286,6 @@ export function TransferForm({
             const picked = accounts.find((item) => item.accountId === id);
             if (picked) selectFrom(picked);
           }}
-          triggerText="All"
           triggerLabel="All from accounts"
           searchLabel="Search accounts"
         />
@@ -300,7 +301,6 @@ export function TransferForm({
             const picked = accounts.find((item) => item.accountId === id);
             if (picked) selectTo(picked);
           }}
-          triggerText="All"
           triggerLabel="All to accounts"
           searchLabel="Search accounts"
         />

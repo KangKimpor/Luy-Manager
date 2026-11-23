@@ -12,6 +12,7 @@ import {
   truncateForCurrency,
 } from "@/components/amount-keypad";
 import { HorizontalChoiceRow } from "@/components/entry-choice-picker";
+import { confirmSaved } from "@/components/haptics";
 import { MoneyAmount } from "@/components/money-amount";
 import { Button } from "@/components/ui/button";
 import {
@@ -262,6 +263,7 @@ export function QuickAddForm({
       }
 
       setSaved(amount);
+      confirmSaved();
       setRaw("");
       updateNote(null);
       void selectDate(calendarDate(new Date(), timezone));
@@ -337,7 +339,6 @@ export function QuickAddForm({
             const picked = accounts.find((item) => item.accountId === id);
             if (picked) selectAccount(picked);
           }}
-          triggerText="All"
           triggerLabel="All accounts"
           searchLabel="Search accounts"
         />
@@ -354,7 +355,6 @@ export function QuickAddForm({
             setSaved(null);
             setCategoryId(id);
           }}
-          triggerText="All"
           triggerLabel="All categories"
           searchLabel="Search categories"
         />

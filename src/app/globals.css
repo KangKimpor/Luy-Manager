@@ -2224,7 +2224,7 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: 10px;
+  gap: 8px;
 }
 
 @media (max-width: 1023px) and (min-height: 560px) and (min-width: 340px) and (hover: none) and (pointer: coarse) {
@@ -2252,25 +2252,76 @@
   position: relative;
   margin: 0;
   min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* The amount sizes itself against this box, so the figure fits whatever row it gets. */
+  container-type: inline-size;
 }
 
+/* Currency and paste sit above the figure so the figure can take the full width. */
+.amount-tools {
+  width: 100%;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.amount-paste {
+  display: flex;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--color-fill);
+  color: var(--color-brand);
+}
+
+.amount-paste:active {
+  background: var(--color-brand-soft);
+}
+
+/*
+ * The amount is the screen. Large type wants tighter tracking and tighter
+ * leading than body copy, so the digits read as one figure. The size is capped
+ * by the height available and by the glyph count, so a long riel total shrinks
+ * instead of being clipped. Glyphs average a little under 0.62em wide.
+ */
 .amount-display {
+  --amount-max: clamp(44px, 8.6dvh, 76px);
   font-family: var(--font-numeric);
-  font-size: clamp(34px, 6.5dvh, 56px);
-  line-height: 1.18;
+  font-size: max(24px, min(var(--amount-max), calc(100cqw / (var(--amount-chars, 6) * 0.62))));
+  line-height: 1.06;
   font-weight: 700;
-  letter-spacing: 0.011em;
+  letter-spacing: -0.024em;
   font-variant-numeric: tabular-nums;
+  font-optical-sizing: auto;
   border-radius: var(--radius-control);
-  padding-inline: 4px;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-top: auto;
   white-space: nowrap;
+  transition: color var(--dur-fade) ease;
+}
+
+.amount-display.is-empty {
+  color: var(--color-ink-faint);
+}
+
+.amount-converted {
+  min-height: 18px;
+  margin-top: 4px;
+  margin-bottom: auto;
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: -0.006em;
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .amount-display.is-empty {
@@ -2401,68 +2452,242 @@
   color: var(--color-on-action);
 }
 
+/*
+ * Account is one row, not a strip of chips. A scroller hides what is off the
+ * edge, clips whatever is half in view and buries the "All" button at the end.
+ * A single row always shows the chosen account and its balance, and one tap
+ * opens every account.
+ */
+.entry-select {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 14px 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-radius: 18px;
+  background: var(--color-fill);
+  text-align: left;
+  transition: background-color 320ms var(--ease-spring), scale 320ms var(--ease-spring);
+}
+
+.entry-select:active:not(:disabled) {
+  background: var(--color-surface-container-high);
+  scale: 0.985;
+  transition-duration: 0ms;
+}
+
+.entry-select-caption {
+  width: 40px;
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: -0.006em;
+  font-weight: 500;
+  color: var(--color-ink-muted);
+}
+
+.entry-select-value {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.entry-select-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  line-height: 21px;
+  letter-spacing: -0.014em;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.entry-select-detail {
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Categories are a fixed row of five equal tiles: the four you use most and
+ * More. Everything is on screen at once, each target is wide enough for a
+ * thumb, and the icon does the recognising so the label can stay small.
+ */
+.cat-tiles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cat-tile {
+  min-width: 0;
+  height: 60px;
+  padding: 0 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 18px;
+  background: var(--color-fill);
+  color: var(--color-ink);
+  transition: background-color 320ms var(--ease-spring), color var(--dur-fade) ease, scale 320ms var(--ease-spring);
+}
+
+.cat-tile-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 14px;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+.cat-tile[aria-pressed="true"] {
+  background: var(--color-brand);
+  color: var(--color-on-action);
+}
+
+.cat-tile.is-more {
+  color: var(--color-brand);
+}
+
+.cat-tile:active:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--color-surface-container-high);
+  scale: 0.95;
+  transition-duration: 0ms;
+}
+
+/* Short phones give height back to the keypad: tiles lose their icons, the account row slims down. */
+@media (max-height: 720px) {
+  .cat-tile {
+    height: 44px;
+  }
+
+  .cat-tile > svg,
+  .cat-tile > span[aria-hidden],
+  .cat-tile > [data-icon] {
+    display: none;
+  }
+
+  .entry-select {
+    min-height: 46px;
+  }
+}
+
+/* Sheet account list: name and balance on one line each, like a settings list. */
+.acct-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: var(--color-fill);
+  overflow: hidden;
+}
+
+.acct-row {
+  min-height: 56px;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  transition: background-color 320ms var(--ease-spring);
+}
+
+.acct-row + .acct-row {
+  box-shadow: inset 0 0.5px 0 var(--color-hairline);
+}
+
+.acct-row:active:not(:disabled) {
+  background: var(--color-surface-container-high);
+  transition-duration: 0ms;
+}
+
+/* Chips answer on touch-down like the keys do, then settle back. */
+.acct-chip:active:not(:disabled):not([aria-pressed="true"]),
+.cat-chip:active:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--color-surface-container-high);
+  transition-duration: 0ms;
+}
+
+/* Switching between entry and transfer swaps the whole form, so it arrives rather than blinking in. */
+.add-form-swap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.add-form-swap.is-switching {
+  animation: scrim-in 200ms var(--motion-ease) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-form-swap.is-switching {
+    animation: none;
+  }
+}
+
 .add-keypad-grid {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-rows: repeat(4, minmax(40px, 1fr));
-  gap: 14px;
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 .add-keypad-grid > div {
   height: 100%;
   min-height: 0;
-  column-gap: 10px;
+  column-gap: 8px;
 }
 
 /*
- * Keypad keys are raised keycaps: a dished top, a thick side wall and a hard
- * contact edge underneath. Every colour comes from the app tokens, so the keys
- * stay on the existing neutral palette in light and dark mode.
+ * Keys are flat, filled and rounded, the way system keypads are. A key answers
+ * on touch-down, not on release: the fill deepens and the key dips in the same
+ * frame, then springs back. The release is the only part that takes time.
  */
 .key-btn {
-  --key-depth: 5px;
-  --key-line: color-mix(in srgb, var(--color-outline) 70%, var(--color-fill));
-  --key-side: color-mix(in srgb, var(--color-border-subtle) 85%, var(--color-fill));
-  --key-hi: color-mix(in srgb, var(--color-fill) 45%, white);
+  --key-bg: var(--color-fill);
+  --key-bg-active: var(--color-surface-container-high);
   position: relative;
-  isolation: isolate;
   height: clamp(46px, 5.8dvh, 54px);
-  padding-bottom: 5px;
-  border: 1.5px solid var(--key-line);
-  border-radius: var(--radius-pill);
-  background: linear-gradient(var(--key-hi), var(--color-fill));
-  box-shadow:
-    inset 0 -6px 0 var(--key-side),
-    inset 0 -6px 6px rgb(0 0 0 / 0.06),
-    inset 0 2px 0 rgb(255 255 255 / 0.75),
-    0 var(--key-depth) 0 var(--key-line);
+  border-radius: 20px;
+  background: var(--key-bg);
   color: var(--color-ink);
   font-family: var(--font-numeric);
-  font-size: 24px;
-  line-height: 28px;
-  letter-spacing: 0.012em;
+  font-size: 26px;
+  line-height: 30px;
+  letter-spacing: -0.01em;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   user-select: none;
-  transition: translate 90ms var(--ease-spring), box-shadow 90ms var(--ease-spring);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 320ms var(--ease-spring), scale 320ms var(--ease-spring);
 }
 
-.key-btn::after {
-  content: "";
-  position: absolute;
-  inset: 5px 8px 11px;
-  z-index: -1;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(var(--color-fill), var(--key-hi));
-  box-shadow:
-    inset 0 2px 4px rgb(0 0 0 / 0.12),
-    inset 0 -2px 0 rgb(255 255 255 / 0.7);
-  pointer-events: none;
+/* Secondary keys sit back so the digits lead. */
+.key-btn.is-aux {
+  --key-bg: color-mix(in srgb, var(--color-fill) 55%, transparent);
 }
+
+.key-btn.is-back {
+  --key-bg: transparent;
+}
+
 .add-keypad-grid .key-btn {
   height: 100%;
   min-height: 40px;
@@ -2485,70 +2710,29 @@
 }
 
 .key-btn:active:not(:disabled) {
-  translate: 0 4px;
-  box-shadow:
-    inset 0 -2px 0 var(--key-side),
-    inset 0 -2px 4px rgb(0 0 0 / 0.06),
-    inset 0 2px 0 rgb(255 255 255 / 0.75),
-    0 1px 0 var(--key-line);
+  background: var(--key-bg-active);
+  scale: 0.94;
   transition-duration: 0ms;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .key-btn {
-    transition: none;
-  }
-}
-
-/* Save is the same raised keycap as the keypad, in the brand colour. */
+/* Save is the one filled brand control on the screen, so it is the obvious next step. */
 .add-save-btn {
-  --save-line: color-mix(in srgb, var(--color-brand) 45%, black);
-  --save-side: color-mix(in srgb, var(--color-brand) 72%, black);
-  --save-hi: color-mix(in srgb, var(--color-brand) 78%, white);
-  position: relative;
-  isolation: isolate;
   min-height: 54px;
   height: 54px;
-  margin-top: 8px;
-  padding-bottom: 5px;
-  border: 1.5px solid var(--save-line);
-  background: linear-gradient(var(--save-hi), var(--color-brand));
-  box-shadow:
-    inset 0 -6px 0 var(--save-side),
-    inset 0 -6px 6px rgb(0 0 0 / 0.08),
-    inset 0 2px 0 rgb(255 255 255 / 0.35),
-    0 6px 0 var(--save-line);
-  transition: translate 90ms var(--ease-spring), box-shadow 90ms var(--ease-spring), opacity 200ms ease;
-}
-
-.add-save-btn::after {
-  content: "";
-  position: absolute;
-  inset: 5px 10px 11px;
-  z-index: -1;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(var(--color-brand), var(--save-hi));
-  box-shadow:
-    inset 0 2px 4px rgb(0 0 0 / 0.18),
-    inset 0 -2px 0 rgb(255 255 255 / 0.25);
-  pointer-events: none;
+  margin-top: 6px;
+  border-radius: 20px;
+  font-size: 17px;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+  transition:
+    background-color var(--dur-fade) ease,
+    scale 320ms var(--ease-spring),
+    opacity 200ms ease;
 }
 
 .add-save-btn:active:not(:disabled) {
-  translate: 0 4px;
-  scale: 1;
-  box-shadow:
-    inset 0 -2px 0 var(--save-side),
-    inset 0 -2px 4px rgb(0 0 0 / 0.08),
-    inset 0 2px 0 rgb(255 255 255 / 0.35),
-    0 2px 0 var(--save-line);
-  transition-duration: 0ms;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .add-save-btn {
-    transition: none;
-  }
+  scale: 0.97;
+  transition-duration: 0ms, 0ms, 200ms;
 }
 
 /* Native dialog sheet for searchable account and category pickers. */
@@ -2564,23 +2748,60 @@
   overflow: visible;
 }
 
+/* The page dims and softens behind the sheet. It fades in with the sheet and out with it. */
 .picker-dialog::backdrop {
-  background: rgb(0 0 0 / 0.36);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: var(--scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
+.picker-dialog[open]::backdrop {
+  animation: scrim-in 260ms var(--motion-ease) backwards;
+}
+
+/*
+ * The sheet is a translucent material over the page, not an opaque slab, with a
+ * bright top edge where light catches it. It rises from the bottom edge and
+ * leaves toward it, so it goes back the way it came.
+ */
 .picker-dialog-panel {
-  background: var(--color-surface);
-  border-top: 0.5px solid var(--color-card-edge);
+  background: var(--material-sheet);
+  backdrop-filter: saturate(180%) blur(28px);
+  -webkit-backdrop-filter: saturate(180%) blur(28px);
+  border-top: 0.5px solid var(--glass-border);
   border-radius: 26px 26px 0 0;
-  padding: 16px max(var(--gutter), env(safe-area-inset-left, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px));
+  padding: 8px max(var(--gutter), env(safe-area-inset-left, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px));
   display: flex;
   flex-direction: column;
   gap: 12px;
   max-height: 80dvh;
   overflow: hidden;
-  box-shadow: var(--shadow-float);
+  box-shadow: var(--glass-highlight), var(--shadow-float);
+  animation: sheet-in 420ms var(--motion-ease) backwards;
+}
+
+/* Drag handle and title row. The whole strip is grabbable, not just the pill. */
+.sheet-grip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.sheet-grip:active {
+  cursor: grabbing;
+}
+
+.sheet-grabber {
+  align-self: center;
+  width: 36px;
+  height: 5px;
+  margin-top: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--color-border-subtle);
+  opacity: 0.8;
 }
 
 .picker-dialog-list {
@@ -2597,9 +2818,40 @@
   }
 
   .picker-dialog-panel {
-    border: 0.5px solid var(--color-card-edge);
+    border: 0.5px solid var(--glass-border);
     border-radius: 26px;
-    padding: 20px;
+    padding: 12px 20px 20px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .picker-dialog-panel {
+    background: var(--color-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .picker-dialog::backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .picker-dialog-panel {
+    background: var(--color-surface);
+    border: 1px solid var(--color-outline);
+  }
+}
+
+/* Reduced motion keeps the information and drops the travel: the sheet fades instead of sliding. */
+@media (prefers-reduced-motion: reduce) {
+  .picker-dialog-panel {
+    animation: scrim-in 160ms ease backwards;
+  }
+
+  .picker-dialog[open]::backdrop {
+    animation-duration: 160ms;
   }
 }
 
@@ -2802,6 +3054,24 @@ fieldset {
 .link-pending[data-pending="true"] {
   opacity: 0.45;
   transition-delay: 120ms;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes amount-in {

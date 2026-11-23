@@ -36,11 +36,10 @@ describe("transaction save feedback", () => {
     expect(dateButton.compareDocumentPosition(keypad) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(keypad.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // USD mode shows only USD accounts inline plus the "All accounts" trigger.
-    expect(within(accountsRow).getAllByRole("button")).toHaveLength(6);
-    expect(within(accountsRow).getByRole("button", { name: "ABA USD" })).toBeVisible();
-    expect(within(accountsRow).getByRole("button", { name: "All accounts" })).toBeVisible();
-    expect(within(accountsRow).queryByRole("button", { name: "ABA KHR" })).toBeNull();
+    // The account is one row showing the chosen account. Others open from it, never from a scroller.
+    expect(within(accountsRow).getAllByRole("button")).toHaveLength(1);
+    expect(within(accountsRow).getByRole("button", { name: /^From: ABA USD/ })).toBeVisible();
+    expect(within(accountsRow).queryByRole("button", { name: /ABA KHR/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "More options" })).toBeNull();
     expect(saveButton).toBeDisabled();
   });
@@ -71,19 +70,18 @@ describe("transaction save feedback", () => {
     expect(updatedChips[0]).toHaveAccessibleName("Housing");
   });
 
-  it("scrolls horizontal chip rows on desktop with the mouse wheel or click-and-drag", () => {
+  it("shows the chosen account with its balance in one row, with nothing to scroll", () => {
     renderForm();
-    const accountsRow = screen.getByRole("group", { name: "Account" });
-    Object.defineProperty(accountsRow, "clientWidth", { configurable: true, value: 300 });
-    Object.defineProperty(accountsRow, "scrollWidth", { configurable: true, value: 700 });
+    const trigger = within(screen.getByRole("group", { name: "Account" })).getByRole("button");
+    expect(trigger).toHaveTextContent("ABA USD");
+    expect(trigger).toHaveTextContent("$1,842.50");
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+  });
 
-    fireEvent.wheel(accountsRow, { deltaY: 120, deltaX: 0 });
-    expect(accountsRow.scrollLeft).toBe(120);
-
-    fireEvent.pointerDown(accountsRow, { pointerType: "mouse", button: 0, clientX: 200 });
-    fireEvent.pointerMove(window, { pointerType: "mouse", clientX: 120 });
-    expect(accountsRow.scrollLeft).toBe(200);
-    fireEvent.pointerUp(window, { pointerType: "mouse", clientX: 120 });
+  it("keeps all five category tiles on screen at once", () => {
+    renderForm();
+    const tiles = within(screen.getByRole("group", { name: "Category" })).getAllByRole("button");
+    expect(tiles).toHaveLength(5);
   });
 
   it("fills Drinks and Coffee for the learned KHR amount and keeps user edits", async () => {
@@ -240,7 +238,7 @@ describe("transaction save feedback", () => {
   it("searches a distant KHR wallet and a category in dialog sheets and returns focus when dismissed", async () => {
     createTransaction.mockResolvedValue({ ok: true, data: { id: "saved" } });
     const user = userEvent.setup(); renderForm();
-    const allAccountsTrigger = screen.getByRole("button", { name: "All accounts" });
+    const allAccountsTrigger = screen.getByRole("button", { name: /^From: ABA USD/ });
     await user.click(allAccountsTrigger);
     const accountDialog = screen.getByRole("dialog", { name: "Account" });
     await user.type(within(accountDialog).getByRole("searchbox", { name: "Search accounts" }), "TrueMoney");

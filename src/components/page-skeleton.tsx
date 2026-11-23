@@ -204,17 +204,17 @@ export function AddSkeleton() {
           <div className="add-form-fieldset">
             <Bar className="rounded-pill h-9 w-full shrink-0" />
             <div className="amount-stage shrink-0">
-              <Bar className="h-11 w-44 rounded-xl" />
+              <div className="amount-tools">
+                <Bar className="rounded-pill h-8 w-24" />
+                <Bar className="size-9 rounded-full" />
+              </div>
+              <Bar className="mt-auto h-11 w-44 rounded-xl" />
               <div className="amount-converted" />
             </div>
-            <div className="flex shrink-0 gap-2 overflow-hidden">
-              {[104, 96, 64].map((w, i) => (
-                <div key={i} className="skeleton h-11 shrink-0 rounded-2xl" style={{ width: w }} />
-              ))}
-            </div>
-            <div className="flex shrink-0 gap-2 overflow-hidden">
-              {[84, 96, 78, 86].map((w, i) => (
-                <div key={i} className="skeleton rounded-pill h-9 shrink-0" style={{ width: w }} />
+            <Bar className="h-[52px] w-full shrink-0 rounded-[18px]" />
+            <div className="cat-tiles shrink-0">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="skeleton h-[60px] rounded-[18px]" />
               ))}
             </div>
             <div className="flex shrink-0 gap-2">
@@ -226,13 +226,13 @@ export function AddSkeleton() {
               {[0, 1, 2, 3].map((row) => (
                 <div key={row} className="grid grid-cols-3 gap-2">
                   {[0, 1, 2].map((col) => (
-                    <Bar key={col} className="rounded-pill h-full max-h-[60px] min-h-[40px] w-full" />
+                    <Bar key={col} className="h-full max-h-[60px] min-h-[40px] w-full rounded-[20px]" />
                   ))}
                 </div>
               ))}
             </div>
           </div>
-          <Bar className="rounded-pill h-[50px] w-full shrink-0" />
+          <Bar className="h-[54px] w-full shrink-0 rounded-[20px]" />
         </div>
       </div>
     </SkeletonReveal>

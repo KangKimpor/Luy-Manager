@@ -1,7 +1,7 @@
 "use client";
 
 import { Clipboard, Delete } from "@/components/app-icon";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { type CurrencyCode, formatMoney, parseAmount, zero, type Money } from "@/lib/money";
 import { CURRENCY_META } from "@/lib/money";
@@ -167,48 +167,49 @@ export function AmountDisplay({
 
   const activeError = (onAmountChange ? pasteError : null) ?? errorText;
 
+  const formatted = formatMoney(amount);
+
   return (
     <div className="amount-stage">
-      <div className="flex w-full items-center gap-2">
-        <div className="min-w-0 flex-1" aria-hidden="true" />
-        <div className="flex min-w-0 items-center justify-center gap-2">
-          <output
-            aria-live="polite"
-            aria-label={label}
-            tabIndex={onAmountChange ? 0 : undefined}
-            onPaste={onAmountChange ? (event) => { event.preventDefault(); paste(event.clipboardData.getData("text")); } : undefined}
-            className={cn(
-              "amount-display tabular min-w-0 text-center",
-              amount.minor === 0 ? "is-empty" : TONE_CLASS[tone],
-            )}
+      <div className="amount-tools">
+        <div className="flex min-w-0 items-center">{trailing}</div>
+        {onAmountChange ? (
+          <button
+            ref={pasteButton}
+            data-currency={amount.currency}
+            type="button"
+            aria-label="Paste amount"
+            title="Paste amount"
+            className="amount-paste"
+            onClick={async () => {
+              try {
+                const text = await navigator.clipboard.readText();
+                if (pasteButton.current?.dataset.currency === amount.currency && !pasteButton.current.matches(":disabled")) paste(text);
+              } catch {
+                setPasteError("Clipboard access is unavailable. Focus the amount and use your device's Paste command.");
+              }
+            }}
           >
-            <span key={`${amount.currency}:${amount.minor}`} className="amount-tick inline-block max-w-full">{formatMoney(amount)}</span>
-          </output>
-          {trailing ? <div className="shrink-0">{trailing}</div> : null}
-        </div>
-        <div className="flex min-w-9 flex-1 justify-end">
-          {onAmountChange ? (
-            <button
-              ref={pasteButton}
-              data-currency={amount.currency}
-              type="button"
-              aria-label="Paste amount"
-              title="Paste amount"
-              className="bg-fill text-brand hover:bg-brand-soft flex size-9 shrink-0 items-center justify-center rounded-full transition-colors"
-              onClick={async () => {
-                try {
-                  const text = await navigator.clipboard.readText();
-                  if (pasteButton.current?.dataset.currency === amount.currency && !pasteButton.current.matches(":disabled")) paste(text);
-                } catch {
-                  setPasteError("Clipboard access is unavailable. Focus the amount and use your device's Paste command.");
-                }
-              }}
-            >
-              <Clipboard size={17} aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
+            <Clipboard size={17} aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
+
+      <output
+        aria-live="polite"
+        aria-label={label}
+        tabIndex={onAmountChange ? 0 : undefined}
+        onPaste={onAmountChange ? (event) => { event.preventDefault(); paste(event.clipboardData.getData("text")); } : undefined}
+        // The glyph count lets the figure shrink to fit its row, the way a calculator does,
+        // so a long riel amount stays whole instead of being cut off with an ellipsis.
+        style={{ "--amount-chars": formatted.length } as CSSProperties}
+        className={cn(
+          "amount-display tabular text-center",
+          amount.minor === 0 ? "is-empty" : TONE_CLASS[tone],
+        )}
+      >
+        <span key={`${amount.currency}:${amount.minor}`} className="amount-tick inline-block max-w-full">{formatted}</span>
+      </output>
 
       <div className="amount-converted text-center">
         {activeError ? (
@@ -254,6 +255,7 @@ export function AmountKeypad({
         className={cn(
           "key-btn",
           isBack && "is-back text-ink-muted hover:text-ink",
+          (key === "." || key === "000") && "is-aux",
           key === "000" && "text-xl",
           disabled && "opacity-30",
         )}

@@ -53,10 +53,13 @@ export function AddEntry({
   const [mode, setMode] = useState<EntryMode>(initialMode);
   const [note, setNote] = useState<string | null>(() => initialHabit?.note ?? null);
   const [expanded, setExpanded] = useState(false);
+  // The form only eases in after a switch. On first load the screen is already waiting for input.
+  const [switched, setSwitched] = useState(false);
 
   function switchMode(nextMode: EntryMode) {
     if (nextMode === mode) return;
     setExpanded(false);
+    setSwitched(true);
     setMode(nextMode);
   }
 
@@ -83,33 +86,35 @@ export function AddEntry({
         ))}
       </div>
 
-      {mode === "transfer" ? (
-        <TransferForm
-          accounts={accounts}
-          rate={rate}
-          readOnly={readOnly}
-          timezone={timezone}
-          initialDate={initialDate}
-          note={note ?? ""}
-          onNoteChange={(next) => setNote(next === "" ? null : next)}
-          onExpandedChange={setExpanded}
-        />
-      ) : (
-        <QuickAddForm
-          timezone={timezone}
-          initialDate={initialDate}
-          type={mode}
-          accounts={accounts}
-          categories={categories}
-          habits={habits}
-          categoryUsage={categoryUsage}
-          initialHabit={initialHabit?.type === mode ? initialHabit : null}
-          rate={rate}
-          readOnly={readOnly}
-          note={note}
-          onNoteChange={setNote}
-        />
-      )}
+      <div key={mode === "transfer" ? "transfer" : "entry"} className={cn("add-form-swap", switched && "is-switching")}>
+        {mode === "transfer" ? (
+          <TransferForm
+            accounts={accounts}
+            rate={rate}
+            readOnly={readOnly}
+            timezone={timezone}
+            initialDate={initialDate}
+            note={note ?? ""}
+            onNoteChange={(next) => setNote(next === "" ? null : next)}
+            onExpandedChange={setExpanded}
+          />
+        ) : (
+          <QuickAddForm
+            timezone={timezone}
+            initialDate={initialDate}
+            type={mode}
+            accounts={accounts}
+            categories={categories}
+            habits={habits}
+            categoryUsage={categoryUsage}
+            initialHabit={initialHabit?.type === mode ? initialHabit : null}
+            rate={rate}
+            readOnly={readOnly}
+            note={note}
+            onNoteChange={setNote}
+          />
+        )}
+      </div>
     </div>
   );
 }

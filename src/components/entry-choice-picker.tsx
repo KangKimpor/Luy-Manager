@@ -7,7 +7,7 @@ import { MoneyAmount } from "@/components/money-amount";
 import type { Money } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { CategoryIcon } from "@/components/category-icon";
-import { ChipScroll } from "@/components/chip-scroll";
+import { useSheetGesture } from "@/components/use-sheet-gesture";
 
 export interface EntryChoice {
   id: string;
@@ -132,7 +132,6 @@ export function HorizontalChoiceRow({
   allowClear = false,
   clearLabel = "Clear category",
   leadingCaption,
-  triggerText,
   triggerLabel,
   searchLabel,
 }: {
@@ -146,13 +145,13 @@ export function HorizontalChoiceRow({
   allowClear?: boolean;
   clearLabel?: string;
   leadingCaption?: string;
-  triggerText: string;
   triggerLabel: string;
   searchLabel?: string;
 }) {
   const headingId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const prevSelectedRef = useRef<string | null>(selectedId);
 
@@ -161,6 +160,7 @@ export function HorizontalChoiceRow({
   const [group, setGroup] = useState<string | null>(null);
 
   const allOptions = dialogOptions ?? rowOptions;
+  const selectedOption = allOptions.find((option) => option.id === selectedId) ?? rowOptions.find((option) => option.id === selectedId);
   const groups = useMemo(() => [...new Set(allOptions.map((option) => option.group))], [allOptions]);
 
   const filtered = useMemo(() => {
@@ -218,25 +218,28 @@ export function HorizontalChoiceRow({
     triggerRef.current?.focus();
   }
 
+  const sheet = useSheetGesture({ panelRef, onDismiss: closeDialog });
+
+  /** Leaves the way a flick does. Without a mounted panel there is nothing to animate. */
+  function requestClose() {
+    if (panelRef.current) sheet.dismiss();
+    else closeDialog();
+  }
+
   function handleSelect(nextId: string | null) {
     onSelect(nextId);
     if (open) {
-      closeDialog();
+      requestClose();
     }
   }
 
   return (
     <div className="min-w-0">
-      <ChipScroll className="add-chip-row" role="group" aria-label={label}>
-        {leadingCaption ? (
-          <span className="add-row-caption">{leadingCaption}</span>
-        ) : null}
-
-        {rowOptions.map((option) => {
-          const active = option.id === selectedId;
-          const disabled = disabledIds?.has(option.id) ?? false;
-
-          if (collection === "categories") {
+      {collection === "categories" ? (
+        <div className="cat-tiles" role="group" aria-label={label}>
+          {rowOptions.map((option) => {
+            const active = option.id === selectedId;
+            const disabled = disabledIds?.has(option.id) ?? false;
             return (
               <button
                 key={option.id}
@@ -249,60 +252,54 @@ export function HorizontalChoiceRow({
                 aria-pressed={active}
                 disabled={disabled}
                 onClick={() => handleSelect(active && allowClear ? null : option.id)}
-                className="cat-chip"
+                className="cat-tile"
               >
-                {option.icon ? <CategoryIcon icon={option.icon} size={15} /> : null}
-                <span>{option.label}</span>
+                {option.icon ? <CategoryIcon icon={option.icon} size={22} /> : null}
+                <span className="cat-tile-label">{option.label}</span>
               </button>
             );
-          }
-
-          return (
-            <button
-              key={option.id}
-              ref={(el) => {
-                if (el) itemRefs.current.set(option.id, el);
-                else itemRefs.current.delete(option.id);
-              }}
-              type="button"
-              aria-label={option.label}
-              aria-pressed={active}
-              disabled={disabled}
-              onClick={() => handleSelect(option.id)}
-              className="acct-chip add-acct-chip text-left disabled:opacity-35"
-            >
-              <span className="text-ink block max-w-[140px] truncate text-[13px] font-semibold leading-[16px]">
-                {option.label}
-              </span>
-              {option.balance ? (
-                <MoneyAmount
-                  amount={option.balance}
-                  className={cn(
-                    "block text-[11px] leading-[14px]",
-                    active ? "text-brand" : "text-ink-muted",
-                  )}
-                />
-              ) : option.detail ? (
-                <span className="text-ink-muted block text-[11px] leading-[14px]">{option.detail}</span>
-              ) : null}
-            </button>
-          );
-        })}
-
-        <button
-          ref={triggerRef}
-          type="button"
-          aria-label={triggerLabel}
-          onClick={() => setOpen(true)}
-          className={cn(
-            collection === "categories" ? "cat-chip" : "acct-chip add-acct-chip add-row-more-chip",
-            "text-brand font-semibold",
-          )}
-        >
-          {collection === "categories" ? <Shapes size={14} aria-hidden="true" /> : null}
-          <span>{triggerText}</span>
-        </button>
-      </ChipScroll>
+          })}
+          <button
+            ref={triggerRef}
+            type="button"
+            aria-label={triggerLabel}
+            aria-haspopup="dialog"
+            onClick={() => setOpen(true)}
+            className="cat-tile is-more"
+          >
+            <Shapes size={22} aria-hidden="true" />
+            <span className="cat-tile-label">More</span>
+          </button>
+        </div>
+      ) : (
+        <div role="group" aria-label={label}>
+          <button
+            ref={triggerRef}
+            type="button"
+            aria-label={`${leadingCaption ?? label}: ${selectedOption?.label ?? "none chosen"}. ${triggerLabel}`}
+            aria-haspopup="dialog"
+            onClick={() => setOpen(true)}
+            className="entry-select"
+          >
+            <span className="entry-select-caption">{leadingCaption ?? label}</span>
+            <span key={selectedId ?? "none"} className="entry-select-value selection-label">
+              {selectedOption ? (
+                <>
+                  <span className="entry-select-name">{selectedOption.label}</span>
+                  {selectedOption.balance ? (
+                    <MoneyAmount amount={selectedOption.balance} className="entry-select-detail" />
+                  ) : selectedOption.detail ? (
+                    <span className="entry-select-detail">{selectedOption.detail}</span>
+                  ) : null}
+                </>
+              ) : (
+                <span className="entry-select-name text-ink-faint">Choose an account</span>
+              )}
+            </span>
+            <ChevronDown size={18} className="text-ink-faint shrink-0" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       <dialog
         ref={dialogRef}
@@ -311,42 +308,45 @@ export function HorizontalChoiceRow({
         className="picker-dialog"
         onCancel={(event) => {
           event.preventDefault();
-          closeDialog();
+          requestClose();
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
-            closeDialog();
+            requestClose();
           }
         }}
         onClick={(event) => {
-          if (event.target === dialogRef.current) closeDialog();
+          if (event.target === dialogRef.current) requestClose();
         }}
       >
         {open ? (
-          <div className="picker-dialog-panel">
-            <div className="flex items-center justify-between gap-2">
-              <h2 id={headingId} className="text-ink text-[17px] leading-[22px] font-semibold tracking-[-0.025em]">
-                {label}
-              </h2>
-              <div className="flex items-center gap-1">
-                {allowClear && selectedId ? (
+          <div ref={panelRef} className="picker-dialog-panel">
+            <div className="sheet-grip" {...sheet.gripProps}>
+              <span className="sheet-grabber" aria-hidden="true" />
+              <div className="flex items-center justify-between gap-2">
+                <h2 id={headingId} className="text-ink text-[17px] leading-[22px] font-semibold tracking-[-0.025em]">
+                  {label}
+                </h2>
+                <div className="flex items-center gap-1">
+                  {allowClear && selectedId ? (
+                    <button
+                      type="button"
+                      onClick={() => handleSelect(null)}
+                      className="text-brand rounded-pill min-h-11 px-3 text-xs font-semibold"
+                    >
+                      {clearLabel}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    onClick={() => handleSelect(null)}
-                    className="text-brand rounded-pill min-h-11 px-3 text-xs font-semibold"
+                    onClick={requestClose}
+                    aria-label="Close"
+                    className="bg-fill text-ink-muted hover:text-ink flex size-11 items-center justify-center rounded-full"
                   >
-                    {clearLabel}
+                    <X size={18} aria-hidden="true" />
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={closeDialog}
-                  aria-label="Close"
-                  className="bg-fill text-ink-muted hover:text-ink flex size-11 items-center justify-center rounded-full"
-                >
-                  <X size={18} aria-hidden="true" />
-                </button>
+                </div>
               </div>
             </div>
 
@@ -385,7 +385,7 @@ export function HorizontalChoiceRow({
             ) : null}
 
             <div className="picker-dialog-list">
-              <div className={cn(collection === "categories" ? "flex flex-wrap gap-2" : "grid grid-cols-2 gap-2")}>
+              <div className={cn(collection === "categories" ? "flex flex-wrap gap-2" : "acct-list")}>
                 {filtered.map((option) => {
                   const active = option.id === selectedId;
                   const disabled = disabledIds?.has(option.id) ?? false;
@@ -414,19 +414,18 @@ export function HorizontalChoiceRow({
                       aria-pressed={active}
                       disabled={disabled}
                       onClick={() => handleSelect(option.id)}
-                      className="acct-chip add-acct-chip w-full text-left disabled:opacity-35"
+                      className="acct-row disabled:opacity-35"
                     >
-                      <span className="flex w-full items-center justify-between gap-1.5">
-                        <span className="text-ink truncate text-[13px] font-semibold leading-[16px]">
+                      <span className="min-w-0 flex-1 text-left">
+                        <span className="text-ink block truncate text-[15px] leading-5 font-semibold tracking-[-0.014em]">
                           {option.label}
                         </span>
-                        {active ? <Check size={14} className="selection-check text-brand shrink-0" aria-hidden="true" /> : null}
+                        {option.detail ? <span className="text-ink-faint block text-xs leading-4">{option.detail}</span> : null}
                       </span>
                       {option.balance ? (
-                        <MoneyAmount amount={option.balance} className="text-ink-muted block text-[11px] leading-[14px]" />
-                      ) : option.detail ? (
-                        <span className="text-ink-faint text-xs">{option.detail}</span>
+                        <MoneyAmount amount={option.balance} className="text-ink-muted shrink-0 text-[15px] leading-5" />
                       ) : null}
+                      {active ? <Check size={18} className="selection-check text-brand shrink-0" aria-hidden="true" /> : <span className="size-[18px] shrink-0" aria-hidden="true" />}
                     </button>
                   );
                 })}
