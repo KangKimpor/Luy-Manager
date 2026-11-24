@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+
 import { AppLink as Link } from "@/components/app-link";
 import { categoryColorToken } from "@/components/category-icon";
 import { MoneyAmount } from "@/components/money-amount";
@@ -59,7 +61,7 @@ export function CategoryBreakdown({
               >
                 <div
                   className="cat-bar-fill"
-                  style={{ width: `${widthPercent}%`, backgroundColor: color }}
+                  style={{ "--fill": `${widthPercent}%`, backgroundColor: color } as CSSProperties}
                 />
               </div>
             </li>

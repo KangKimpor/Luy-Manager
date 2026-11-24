@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+
 import { ArrowUpRight } from "@/components/app-icon";
 import { AppLink as Link } from "@/components/app-link";
 import { CategoryIcon, RowIconTile } from "@/components/category-icon";
@@ -147,10 +149,12 @@ export default async function ReportsPage({
                       >
                         <div
                           className="cat-bar-fill"
-                          style={{
-                            width: `${slice.share * 100}%`,
-                            backgroundColor: slice.color,
-                          }}
+                          style={
+                            {
+                              "--fill": `${slice.share * 100}%`,
+                              backgroundColor: slice.color,
+                            } as CSSProperties
+                          }
                         />
                       </div>
                     </li>

@@ -388,8 +388,9 @@
     text-rendering: optimizeLegibility;
   }
 
+  /* The picker sheet keeps its own gentler fade, defined with the sheet. */
   @media (prefers-reduced-motion: reduce) {
-    *,
+    *:not(.picker-dialog-panel),
     *::before,
     *::after {
       animation-delay: 0ms !important;
@@ -681,7 +682,6 @@
   /* The tab count comes from the nav list, so adding a tab cannot leave the indicator the wrong width. */
   grid-template-columns: repeat(var(--tab-count, 4), 1fr);
   align-items: stretch;
-  transition: height 300ms var(--ease-spring);
 }
 
 @supports not (backdrop-filter: blur(1px)) {
@@ -718,11 +718,11 @@
   letter-spacing: 0;
   font-weight: 500;
   white-space: nowrap;
-  transition: color var(--dur-fade) ease, gap 300ms var(--ease-spring);
+  transition: color var(--dur-fade) ease;
 }
 
 .bnav-item .bnav-label {
-  transition: opacity 180ms ease, max-height 300ms var(--ease-spring);
+  transition: opacity 180ms ease;
   max-height: 14px;
   overflow: hidden;
 }
@@ -749,8 +749,6 @@
   justify-content: center;
   scale: 1;
   transition:
-    width 300ms var(--ease-spring),
-    height 300ms var(--ease-spring),
     scale 350ms var(--ease-spring),
     filter 350ms var(--ease-spring),
     background-color var(--dur-fade) ease;
@@ -774,22 +772,50 @@
   }
 }
 
-.floating-dock.is-collapsed .tab-capsule {
-  height: 52px;
+/*
+ * Collapsing on scroll changes only scale, translate and opacity. The boxes keep
+ * their 64px layout, so a frame mid-scroll never has to re-measure the dock or
+ * re-blur a resized glass panel. 0.8125 is 52px / 64px.
+ */
+.floating-dock .tab-capsule {
+  transform-origin: left bottom;
+  transition: scale 300ms var(--ease-spring);
 }
 
+.floating-dock .dock-add-btn {
+  transform-origin: right bottom;
+  transition:
+    scale 300ms var(--ease-spring),
+    filter 350ms var(--ease-spring),
+    background-color var(--dur-fade) ease;
+}
+
+.floating-dock .bnav-item > :first-child {
+  transition: translate 300ms var(--ease-spring);
+}
+
+.floating-dock.is-collapsed .tab-capsule,
 .floating-dock.is-collapsed .dock-add-btn {
-  width: 52px;
-  height: 52px;
+  scale: 0.8125;
 }
 
-.floating-dock.is-collapsed .bnav-item {
-  gap: 0;
+.floating-dock.is-collapsed .dock-add-btn:active:not(:disabled) {
+  scale: 0.78;
+}
+
+.floating-dock.is-collapsed .bnav-item > :first-child {
+  translate: 0 7px;
 }
 
 .floating-dock.is-collapsed .bnav-item .bnav-label {
   opacity: 0;
-  max-height: 0;
+}
+
+/* The scaled tabs keep a 44px touch target. */
+.floating-dock.is-collapsed .bnav-item::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
 }
 
 /* Desktop glass sidebar. */
@@ -1681,9 +1707,12 @@
 }
 
 .budget-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
-  transition: width var(--dur-chart) var(--ease-spring);
+  /* Clip rather than resize: no layout per frame, and the rounded end stays round. */
+  clip-path: inset(0 calc(100% - var(--fill, 0%)) 0 0 round var(--radius-pill));
+  transition: clip-path var(--dur-chart) var(--ease-spring);
 }
 
 .budget-fill.is-ok {
@@ -1781,9 +1810,11 @@
 }
 
 .cat-bar-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
-  transition: width var(--dur-chart) var(--ease-spring);
+  clip-path: inset(0 calc(100% - var(--fill, 0%)) 0 0 round var(--radius-pill));
+  transition: clip-path var(--dur-chart) var(--ease-spring);
 }
 
 /* Home 2-column desktop layout (phone stays single column Hero -> Add again -> Month -> Recent -> Budgets -> Categories). */
@@ -2751,9 +2782,8 @@
 
 /* The page dims and softens behind the sheet. It fades in with the sheet and out with it. */
 .picker-dialog::backdrop {
+  /* No blur: the scrim alone sets the sheet apart, and a full-screen blur under a moving panel costs every frame. */
   background: var(--scrim);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 
 .picker-dialog[open]::backdrop {
@@ -2767,8 +2797,9 @@
  */
 .picker-dialog-panel {
   background: var(--material-sheet);
-  backdrop-filter: saturate(180%) blur(28px);
-  -webkit-backdrop-filter: saturate(180%) blur(28px);
+  /* 20px is the ceiling for a blur that moves every frame. */
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-top: 0.5px solid var(--glass-border);
   border-radius: 26px 26px 0 0;
   padding: 8px max(var(--gutter), env(safe-area-inset-left, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px));
@@ -3175,10 +3206,6 @@ fieldset {
   transition: scale var(--motion-quick) var(--motion-ease);
 }
 
-[aria-current="page"] .nav-icon {
-  animation: nav-in 320ms var(--motion-ease);
-}
-
 .form-enter {
   animation: item-in 220ms var(--motion-ease) backwards;
 }
@@ -3362,21 +3389,6 @@ details[open] summary .disclosure-icon {
   }
 }
 
-@keyframes nav-in {
-  from {
-    scale: 0.96;
-    translate: 0 0;
-  }
-  60% {
-    scale: 1.03;
-    translate: 0 -1.5px;
-  }
-  to {
-    scale: 1;
-    translate: 0 0;
-  }
-}
-
 @keyframes progress-in {
   from {
     transform: scaleX(0);
@@ -3471,7 +3483,6 @@ body:has(.login-page) .app-main {
   .panel-enter,
   .row-enter,
   .stagger-children > :not(.stagger-children):not(:has(.stagger-children)),
-  [aria-current="page"] .nav-icon,
   .progress-fill,
   .hero-orbit::before,
   .hero-orbit::after {

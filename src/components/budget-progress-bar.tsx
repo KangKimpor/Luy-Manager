@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+
 import { MoneyAmount } from "@/components/money-amount";
 import type { BudgetProgress } from "@/lib/domain/budgets";
 import { absolute } from "@/lib/money";
@@ -49,7 +51,7 @@ export function BudgetProgressBar({
       >
         <div
           className={cn("budget-fill", FILL_CLASS[entry.status])}
-          style={{ width: `${fillPercent}%` }}
+          style={{ "--fill": `${fillPercent}%` } as CSSProperties}
         />
       </div>
       {paceLeft !== null ? (
