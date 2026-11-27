@@ -63,7 +63,7 @@ describe("AddEntry", () => {
     const user = userEvent.setup();
     render(<AddEntry accounts={DEMO_ACCOUNTS} categories={DEMO_CATEGORIES} rate={DEFAULT_RATE} />);
 
-    const trigger = screen.getByRole("button", { name: /^From: / });
+    const trigger = screen.getByRole("button", { name: "All accounts" });
     await user.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Account" });
     fireEvent.click(dialog);

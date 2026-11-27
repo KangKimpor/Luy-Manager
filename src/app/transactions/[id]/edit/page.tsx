@@ -2,9 +2,11 @@ import { notFound, redirect } from "next/navigation";
 
 import { EditTransactionForm } from "@/components/edit-transaction-form";
 import { requireUser } from "@/lib/auth";
-import { listAccountBalances } from "@/lib/data/accounts";
+import { listAccountBalances, listMainAccountIds } from "@/lib/data/accounts";
 import { getProfile, listCategories } from "@/lib/data/reference";
-import { getTransaction } from "@/lib/data/transactions";
+import { getTransaction, listEntryHabitLines } from "@/lib/data/transactions";
+import { learnAccountHabits } from "@/lib/domain/account-habits";
+import { countCategoryUsage } from "@/lib/domain/entry-habits";
 
 export default async function EditTransactionPage(props: {
   params: Promise<{ id: string }>;
@@ -12,11 +14,15 @@ export default async function EditTransactionPage(props: {
   await requireUser();
 
   const { id } = await props.params;
-  const [transaction, accounts, categories, profile] = await Promise.all([
+  const [transaction, accounts, categories, profile, history, mainAccountIds] = await Promise.all([
     getTransaction(id),
     listAccountBalances(),
     listCategories(),
     getProfile(),
+    // The same habits the Add screen learns from, so both offer accounts and
+    // categories in the same order.
+    listEntryHabitLines(200),
+    listMainAccountIds(),
   ]);
 
   // Row Level Security means someone else's row reads as missing.
@@ -28,13 +34,14 @@ export default async function EditTransactionPage(props: {
   if (transaction.type === "transfer") redirect("/transactions");
 
   return (
-    <div className="space-y-4">
-
-
+    <div className="page-enter">
       <EditTransactionForm
         transaction={transaction}
         accounts={accounts}
         categories={categories}
+        accountHabits={learnAccountHabits(history)}
+        categoryUsage={countCategoryUsage(history)}
+        mainAccountIds={mainAccountIds}
         timezone={profile?.timezone}
       />
     </div>

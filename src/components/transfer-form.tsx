@@ -11,10 +11,11 @@ import {
   pressAmountKey,
   truncateForCurrency,
 } from "@/components/amount-keypad";
-import { HorizontalChoiceRow } from "@/components/entry-choice-picker";
+import { accountChoiceOf, HorizontalChoiceRow } from "@/components/entry-choice-picker";
 import { confirmSaved } from "@/components/haptics";
 import { TransactionDateField } from "@/components/transaction-date-field";
 import { useEntryDate } from "@/components/use-entry-date";
+import { useMainAccounts } from "@/components/use-main-accounts";
 import { calendarDate, isCalendarDate, transactionDate } from "@/lib/calendar";
 import { CurrencyBadge, MoneyAmount } from "@/components/money-amount";
 import { Button } from "@/components/ui/button";
@@ -26,13 +27,18 @@ import {
   type TransferPlan,
 } from "@/lib/domain/transfers";
 import { createTransfer } from "@/app/actions/transactions";
+import {
+  type AccountHabits,
+  NO_ACCOUNT_HABITS,
+  rankAccounts,
+  usualDestination,
+} from "@/lib/domain/account-habits";
 import type { AccountBalance } from "@/lib/domain/types";
 import {
   type CurrencyCode,
   DEFAULT_RATE,
   type ExchangeRate,
   formatMoney,
-  money,
   parseAmount,
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -40,13 +46,24 @@ import { cn } from "@/lib/utils";
 /**
  * Moving money between accounts, including across currencies.
  *
- * Uses the same 7-item one-screen phone layout as QuickAddForm: From and To
- * horizontal chip rows replace Account and Category, while Swap, received-amount
- * override, resulting balances and warnings sit inside More options.
+ * Uses the same one-screen phone layout as QuickAddForm: From and To account
+ * rails replace Account and Category, while Swap, received-amount override,
+ * resulting balances and warnings sit inside More options.
+ *
+ * Most transfers repeat a route (payday into savings, dollars into the riel
+ * wallet), so the form opens on the habitual source and, until the person picks
+ * a destination themselves, follows each source with where it usually sends.
+ * A repeat transfer is then the amount and Save.
  */
+
+const NO_MAIN_ACCOUNTS: readonly string[] = [];
 
 interface TransferFormProps {
   accounts: readonly AccountBalance[];
+  /** Learned sources, destinations and routes. */
+  accountHabits?: AccountHabits;
+  /** Starred main accounts, offered first as the source. */
+  mainAccountIds?: readonly string[];
   /** The rate in force, from the daily sync. Falls back to the cold-start rate. */
   rate?: ExchangeRate;
   /** Demo mode cannot persist, so the form says so rather than failing on submit. */
@@ -60,6 +77,8 @@ interface TransferFormProps {
 
 export function TransferForm({
   accounts,
+  accountHabits = NO_ACCOUNT_HABITS,
+  mainAccountIds = NO_MAIN_ACCOUNTS,
   rate: initialRate = DEFAULT_RATE,
   readOnly = false,
   timezone = "Asia/Phnom_Penh",
@@ -69,12 +88,17 @@ export function TransferForm({
   onExpandedChange,
 }: TransferFormProps) {
   const { date, selectDate, rate, ratePending, dateError } = useEntryDate(initialDate, initialRate, readOnly);
-  const [fromId, setFromId] = useState(accounts[0]?.accountId ?? "");
-  const [toId, setToId] = useState(
-    accounts.find((a) => a.currency !== accounts[0]?.currency)?.accountId ??
-      accounts[1]?.accountId ??
-      "",
+  const { mainIds, toggleMain, mainError } = useMainAccounts(mainAccountIds, !readOnly);
+  const fromRanked = useMemo(
+    () => rankAccounts(accounts, accountHabits, "from", mainIds),
+    [accounts, accountHabits, mainIds],
   );
+  const toRanked = useMemo(() => rankAccounts(accounts, accountHabits, "to"), [accounts, accountHabits]);
+  const [fromId, setFromId] = useState(fromRanked[0]?.accountId ?? "");
+  const [toId, setToId] = useState(
+    () => usualDestination(accounts, accountHabits, fromRanked[0]?.accountId ?? "")?.accountId ?? "",
+  );
+  const [toChosen, setToChosen] = useState(false);
   const [raw, setRaw] = useState("");
   const [receivedRaw, setReceivedRaw] = useState("");
   const [internalNote, setInternalNote] = useState("");
@@ -140,20 +164,8 @@ export function TransferForm({
     onExpandedChange?.(isExpanded);
   }, [isExpanded, onExpandedChange]);
 
-  const accountChoices = useMemo(
-    () =>
-      accounts.map((account) => ({
-        id: account.accountId,
-        label: account.name,
-        detail: account.currency,
-        balance: money(account.currentBalance, account.currency),
-        group: account.currency,
-        keywords: `${account.institution ?? ""} ${account.type.replaceAll("_", " ")}`,
-      })),
-    [accounts],
-  );
-  const disabledForFrom = useMemo(() => (toId ? new Set([toId]) : undefined), [toId]);
-  const disabledForTo = useMemo(() => (fromId ? new Set([fromId]) : undefined), [fromId]);
+  const fromChoices = useMemo(() => fromRanked.map(accountChoiceOf), [fromRanked]);
+  const toChoices = useMemo(() => toRanked.map(accountChoiceOf), [toRanked]);
 
   function press(key: KeypadKey) {
     setSaved(null);
@@ -164,7 +176,13 @@ export function TransferForm({
   function selectFrom(account: AccountBalance) {
     setSaved(null);
     setSaveError(null);
-    if (account.accountId === toId) setToId(fromId);
+    if (!toChosen) {
+      // Follow the source with its usual destination until the person picks one.
+      setToId(usualDestination(accounts, accountHabits, account.accountId)?.accountId ?? toId);
+    } else if (account.accountId === toId) {
+      // Tapping the destination as the source swaps the two rather than refusing.
+      setToId(fromId);
+    }
     setFromId(account.accountId);
     setRaw((current) => truncateForCurrency(current, account.currency));
     setReceivedRaw("");
@@ -174,6 +192,7 @@ export function TransferForm({
     setSaved(null);
     setSaveError(null);
     if (account.accountId === fromId) setFromId(toId);
+    setToChosen(true);
     setToId(account.accountId);
     setReceivedRaw("");
   }
@@ -266,10 +285,11 @@ export function TransferForm({
       <fieldset disabled={pending} className="add-form-fieldset disabled:opacity-70">
         <AmountDisplay
           amount={amount}
+          blank={raw === ""}
           tone="neutral"
           label="Amount to transfer"
           hint={receiveHint}
-          errorText={dateError ?? error ?? saveError}
+          errorText={dateError ?? error ?? saveError ?? mainError}
           statusNode={statusNode}
           onAmountChange={pending ? undefined : (next) => { setRaw(next); setSaved(null); setSaveError(null); }}
           trailing={from ? <CurrencyBadge currency={from.currency} /> : null}
@@ -279,24 +299,24 @@ export function TransferForm({
           label="From"
           collection="accounts"
           leadingCaption="From"
-          rowOptions={accountChoices}
+          rowOptions={fromChoices}
           selectedId={fromId}
-          disabledIds={disabledForFrom}
           onSelect={(id) => {
             const picked = accounts.find((item) => item.accountId === id);
             if (picked) selectFrom(picked);
           }}
           triggerLabel="All from accounts"
           searchLabel="Search accounts"
+          mainIds={mainIds}
+          onToggleMain={toggleMain}
         />
 
         <HorizontalChoiceRow
           label="To"
           collection="accounts"
           leadingCaption="To"
-          rowOptions={accountChoices}
+          rowOptions={toChoices}
           selectedId={toId}
-          disabledIds={disabledForTo}
           onSelect={(id) => {
             const picked = accounts.find((item) => item.accountId === id);
             if (picked) selectTo(picked);

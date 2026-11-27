@@ -205,6 +205,45 @@ export async function setAccountActive(
 }
 
 /**
+ * Mark or unmark a main account, the ones the entry screens offer first.
+ *
+ * Filtered by owner as well as by RLS, so a forged id for someone else's
+ * account changes nothing rather than relying on one layer alone.
+ */
+export async function setMainAccount(
+  id: string,
+  isMain: boolean,
+): Promise<ActionResult<undefined>> {
+  try {
+    await requireUserId();
+    const accountId = uuidSchema.parse(id);
+
+    const context = await dataContext();
+    if (!context) return { ok: false, error: "Connect Supabase to choose main accounts." };
+
+    const { data, error } = await context.supabase
+      .from("accounts")
+      .update({ is_main: isMain })
+      .eq("id", accountId)
+      .eq("user_id", context.userId)
+      .is("deleted_at", null)
+      .select("id");
+
+    if (error) {
+      // Migration 0020 adds the column; say so plainly rather than echo Postgres.
+      if (error.code === "42703") return { ok: false, error: "Main accounts need a database update first." };
+      return { ok: false, error: error.message };
+    }
+    if (!(data ?? []).length) return { ok: false, error: "That account no longer exists." };
+
+    revalidateAccounts();
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return failed(error);
+  }
+}
+
+/**
  * Soft-delete an account, but only when nothing is recorded against it.
  *
  * `transactions.account_id` is `on delete restrict` in migration 0001, so the

@@ -3,7 +3,7 @@ import { ArrowRightLeft, Ellipsis, Pencil, Send, Trash2, Undo2 } from "@/compone
 import { AppLink as Link } from "@/components/app-link";
 import { CategoryIcon, categoryColorToken, RowIconTile } from "@/components/category-icon";
 
-import { CurrencyBadge, MoneyAmount } from "@/components/money-amount";
+import { MoneyAmount } from "@/components/money-amount";
 import type { AccountBalance, Category, Transaction } from "@/lib/domain/types";
 import { money } from "@/lib/money";
 import { CHART_COLORS } from "@/lib/theme";
@@ -21,7 +21,8 @@ const TRANSFER_ICON_COLOR = CHART_COLORS.categories[6];
  *
  * The amount stays in the currency actually transacted. Someone who handed over
  * 20,000 riel needs to recognise that figure; showing only $4.88 makes the row
- * impossible to match against a receipt.
+ * impossible to match against a receipt. The symbol already names the currency,
+ * so the rows carry no separate USD or KHR badge repeating it on every line.
  */
 
 const CAMBODIA_SHORT_DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
@@ -207,7 +208,6 @@ export function TransactionRow({
           !isIncome && !isTransfer && "text-ink",
         )}
       />
-      <CurrencyBadge currency={transaction.currency} />
     </div>
   );
 

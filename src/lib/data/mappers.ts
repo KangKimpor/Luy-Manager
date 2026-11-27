@@ -310,6 +310,8 @@ export function toEntryHabitLine(row: Row): EntryHabitLine {
     currency: currency(row, "currency"),
     categoryId: nullableStr(row, "category_id"),
     notes: nullableStr(row, "notes"),
+    accountId: str(row, "account_id"),
+    transferGroupId: nullableStr(row, "transfer_group_id"),
   };
 }
 

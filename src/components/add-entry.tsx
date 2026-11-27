@@ -6,6 +6,7 @@ import { QuickAddForm } from "@/components/quick-add-form";
 import { TransferForm } from "@/components/transfer-form";
 import type { AccountBalance, Category } from "@/lib/domain/types";
 import type { EntryHabit } from "@/lib/domain/entry-habits";
+import type { AccountHabits } from "@/lib/domain/account-habits";
 import { DEFAULT_RATE, type ExchangeRate } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +32,8 @@ export function AddEntry({
   categories,
   habits,
   categoryUsage,
+  accountHabits,
+  mainAccountIds,
   rate = DEFAULT_RATE,
   readOnly = false,
   initialMode = "expense",
@@ -41,6 +44,8 @@ export function AddEntry({
   accounts: readonly AccountBalance[];
   habits?: readonly EntryHabit[];
   categoryUsage?: Readonly<Record<string, number>>;
+  accountHabits?: AccountHabits;
+  mainAccountIds?: readonly string[];
   categories: readonly Category[];
   rate?: ExchangeRate;
   /** Demo mode: the forms render but cannot persist. */
@@ -90,6 +95,8 @@ export function AddEntry({
         {mode === "transfer" ? (
           <TransferForm
             accounts={accounts}
+            accountHabits={accountHabits}
+            mainAccountIds={mainAccountIds}
             rate={rate}
             readOnly={readOnly}
             timezone={timezone}
@@ -107,6 +114,8 @@ export function AddEntry({
             categories={categories}
             habits={habits}
             categoryUsage={categoryUsage}
+            accountHabits={accountHabits}
+            mainAccountIds={mainAccountIds}
             initialHabit={initialHabit?.type === mode ? initialHabit : null}
             rate={rate}
             readOnly={readOnly}

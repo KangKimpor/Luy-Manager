@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TransferForm } from "./transfer-form";
-import type { AccountBalance } from "@/lib/domain/types";
+import { learnAccountHabits } from "@/lib/domain/account-habits";
+import type { AccountBalance, EntryHabitLine } from "@/lib/domain/types";
 import { exchangeRate } from "@/lib/money";
 
 /**
@@ -304,5 +305,40 @@ describe("saving", () => {
 
     expect(screen.getByRole("button", { name: "Move $100.00" })).toBeDisabled();
     expect(createTransfer).not.toHaveBeenCalled();
+  });
+});
+
+describe("learned routes", () => {
+  function leg(group: string, accountId: string, amount: number): EntryHabitLine {
+    return { type: "transfer", amount, currency: "USD", categoryId: null, notes: null, accountId, transferGroupId: group };
+  }
+
+  it("opens on the usual route and follows a new source with its usual destination", async () => {
+    const user = userEvent.setup();
+    // khr-1 usually tops up cashUsd; usd-1 usually sends to khr-1.
+    const habits = learnAccountHabits([
+      leg("g1", "usd-1", -100), leg("g1", "khr-1", 100),
+      leg("g2", "usd-1", -100), leg("g2", "khr-1", 100),
+      leg("g3", "khr-1", -100), leg("g3", "usd-2", 100),
+    ]);
+    render(<TransferForm accounts={[usd, khr, cashUsd]} rate={rate} accountHabits={habits} />);
+
+    const from = within(screen.getByRole("group", { name: "From" }));
+    const to = within(screen.getByRole("group", { name: "To" }));
+    expect(from.getAllByRole("button")[0]).toHaveAttribute("aria-pressed", "true");
+    expect(to.getByRole("button", { name: new RegExp(`^${khr.name}`) })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(from.getByRole("button", { name: new RegExp(`^${khr.name}`) }));
+    expect(to.getByRole("button", { name: new RegExp(`^${cashUsd.name}`) })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps a destination the person chose when the source changes", async () => {
+    const user = userEvent.setup();
+    render(<TransferForm accounts={[usd, khr, cashUsd]} rate={rate} />);
+    const from = within(screen.getByRole("group", { name: "From" }));
+    const to = within(screen.getByRole("group", { name: "To" }));
+    await user.click(to.getByRole("button", { name: new RegExp(`^${cashUsd.name}`) }));
+    await user.click(from.getByRole("button", { name: new RegExp(`^${khr.name}`) }));
+    expect(to.getByRole("button", { name: new RegExp(`^${cashUsd.name}`) })).toHaveAttribute("aria-pressed", "true");
   });
 });

@@ -2344,6 +2344,17 @@
   color: var(--color-ink-faint);
 }
 
+/*
+ * A prefilled figure that the next key replaces wears a selection, the way a
+ * highlighted number does in any text field. Without it, pressing 6 on "$5.00"
+ * and seeing "$6.00" reads as a bug rather than as retyping.
+ */
+.amount-display.is-selected > span {
+  padding-inline: 0.12em;
+  border-radius: 0.14em;
+  background: var(--color-brand-soft);
+}
+
 .amount-converted {
   min-height: 18px;
   margin-top: 4px;
@@ -2356,19 +2367,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.amount-display.is-empty {
-  color: var(--color-ink-faint);
-}
-
-.amount-converted {
-  min-height: 16px;
-  margin-top: 2px;
-  max-width: 100%;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--color-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
 
 .add-ccy-switch {
   height: 32px;
@@ -2402,29 +2400,6 @@
   color: var(--color-khr);
 }
 
-.add-chip-row {
-  padding-block: 2px;
-  gap: 8px;
-}
-
-@media (min-width: 680px) {
-  .add-chip-row {
-    margin-inline: 0;
-    padding-inline: 0;
-  }
-}
-
-.add-row-caption {
-  font-size: 11px;
-  line-height: 14px;
-  font-weight: 600;
-  color: var(--color-ink-faint);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding-right: 2px;
-  flex-shrink: 0;
-}
-
 .acct-chip {
   height: 52px;
   padding: 6px 14px;
@@ -2438,21 +2413,6 @@
   flex-shrink: 0;
   scroll-snap-align: start;
   transition: background-color var(--dur-fade) ease, scale 350ms var(--ease-spring);
-}
-
-.acct-chip.add-acct-chip {
-  height: 44px;
-  padding: 4px 12px;
-  border-radius: 14px;
-  gap: 0;
-}
-
-.acct-chip.add-row-more-chip {
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  padding: 0 14px;
 }
 
 .acct-chip[aria-pressed="true"] {
@@ -2485,33 +2445,47 @@
 }
 
 /*
- * Account is one row, not a strip of chips. A scroller hides what is off the
- * edge, clips whatever is half in view and buries the "All" button at the end.
- * A single row always shows the chosen account and its balance, and one tap
- * opens every account.
+ * Accounts are a rail of pills, ranked by this person's own use, so the
+ * likely wallet is under the thumb and switching costs one tap. Search is
+ * pinned outside the scroller so it is never buried past the last account,
+ * and the trailing edge fades rather than slicing a pill in half, which
+ * reads as "there is more this way" instead of as a layout bug.
  */
-.entry-select {
-  width: 100%;
-  min-height: 52px;
-  padding: 0 14px 0 16px;
+.acct-rail {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  border-radius: 18px;
-  background: var(--color-fill);
-  text-align: left;
-  transition: background-color 320ms var(--ease-spring), scale 320ms var(--ease-spring);
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
 }
 
-.entry-select:active:not(:disabled) {
-  background: var(--color-surface-container-high);
-  scale: 0.985;
-  transition-duration: 0ms;
+.acct-rail-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 16px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+  padding-right: 24px;
 }
 
-.entry-select-caption {
-  width: 40px;
+.acct-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.acct-rail-caption {
   flex-shrink: 0;
+  /* A snap point of its own, or proximity snapping skips past it to the first pill on load. */
+  scroll-snap-align: start;
+  align-self: center;
+  /* Equal width for From, To and Into, so stacked rails start their pills on one line. */
+  min-width: 40px;
+  padding: 0 2px 0 4px;
   font-size: 13px;
   line-height: 18px;
   letter-spacing: -0.006em;
@@ -2519,33 +2493,82 @@
   color: var(--color-ink-muted);
 }
 
-.entry-select-value {
-  min-width: 0;
-  flex: 1;
+.acct-pill {
+  flex-shrink: 0;
+  min-height: 52px;
+  max-width: 180px;
+  padding: 7px 14px 7px 12px;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 18px;
+  background: var(--color-fill);
+  color: var(--color-ink);
+  text-align: left;
+  scroll-snap-align: start;
+  transition:
+    background-color 320ms var(--ease-spring),
+    box-shadow 320ms var(--ease-spring),
+    scale 320ms var(--ease-spring);
 }
 
-.entry-select-name {
-  min-width: 0;
+.acct-pill-name {
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 16px;
-  line-height: 21px;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  line-height: 20px;
   letter-spacing: -0.014em;
   font-weight: 600;
-  color: var(--color-ink);
 }
 
-.entry-select-detail {
-  flex-shrink: 0;
-  font-size: 14px;
-  line-height: 20px;
+.acct-pill-name > .dot {
+  width: 6px;
+  height: 6px;
+}
+
+.acct-pill-balance {
+  padding-left: 12px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--color-ink-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.acct-pill[aria-pressed="true"] {
+  background: var(--color-brand-soft);
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
+}
+
+.acct-pill:active:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--color-surface-container-high);
+  scale: 0.96;
+  transition-duration: 0ms;
+}
+
+.acct-rail-more {
+  flex-shrink: 0;
+  width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18px;
+  background: var(--color-fill);
+  color: var(--color-brand);
+  transition: background-color 320ms var(--ease-spring), scale 320ms var(--ease-spring);
+}
+
+.acct-rail-more:active {
+  background: var(--color-brand-soft);
+  scale: 0.94;
+  transition-duration: 0ms;
 }
 
 /*
@@ -2612,8 +2635,9 @@
     display: none;
   }
 
-  .entry-select {
+  .acct-pill {
     min-height: 46px;
+    padding-block: 4px;
   }
 }
 
@@ -2635,8 +2659,40 @@
   transition: background-color 320ms var(--ease-spring);
 }
 
-.acct-row + .acct-row {
+.acct-row-wrap {
+  display: flex;
+  align-items: stretch;
+}
+
+.acct-row-wrap > .acct-row {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+
+.acct-row + .acct-row,
+.acct-row-wrap + .acct-row-wrap {
   box-shadow: inset 0 0.5px 0 var(--color-hairline);
+}
+
+/* The star sits beside the row, not inside it: choosing an account and marking it main are separate taps. */
+.acct-star {
+  flex-shrink: 0;
+  width: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-ink-faint);
+  transition: color 320ms var(--ease-spring), scale 320ms var(--ease-spring);
+}
+
+.acct-star[aria-pressed="true"] {
+  color: var(--color-khr);
+}
+
+.acct-star:active {
+  scale: 0.85;
+  transition-duration: 0ms;
 }
 
 .acct-row:active:not(:disabled) {
@@ -2744,6 +2800,36 @@
 .key-btn:active:not(:disabled) {
   background: var(--key-bg-active);
   scale: 0.94;
+  transition-duration: 0ms;
+}
+
+/* Delete on the edit screen asks in place: a second tap on the same control confirms. */
+.edit-delete-btn {
+  flex-shrink: 0;
+  min-width: 54px;
+  height: 54px;
+  margin-top: 6px;
+  padding: 0 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 20px;
+  background: var(--color-fill);
+  color: var(--color-outflow);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.014em;
+  transition: background-color 320ms var(--ease-spring), color 320ms var(--ease-spring), scale 320ms var(--ease-spring);
+}
+
+.edit-delete-btn.is-confirming {
+  background: var(--color-outflow);
+  color: var(--color-on-action);
+}
+
+.edit-delete-btn:active:not(:disabled) {
+  scale: 0.96;
   transition-duration: 0ms;
 }
 
@@ -2973,6 +3059,10 @@ summary:active {
   --segment-count: 3;
 }
 
+.segmented-control-four {
+  --segment-count: 4;
+}
+
 .segmented-control-brand {
   --segment-color: var(--color-brand);
 }
@@ -2985,6 +3075,11 @@ summary:active {
 .segmented-control:has(> :nth-child(3)[aria-pressed="true"]),
 .segmented-control:has(> :nth-child(3)[aria-current="page"]) {
   --segment-index: 2;
+}
+
+.segmented-control:has(> :nth-child(4)[aria-pressed="true"]),
+.segmented-control:has(> :nth-child(4)[aria-current="page"]) {
+  --segment-index: 3;
 }
 
 .segmented-control::before {

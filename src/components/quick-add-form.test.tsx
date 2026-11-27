@@ -7,6 +7,7 @@ import { DEMO_ACCOUNTS, DEMO_CATEGORIES } from "@/lib/demo-data";
 import { DEFAULT_RATE } from "@/lib/money";
 import { calendarDate } from "@/lib/calendar";
 import { learnEntryHabits } from "@/lib/domain/entry-habits";
+import { learnAccountHabits } from "@/lib/domain/account-habits";
 import { DEMO_TRANSACTIONS } from "@/lib/demo-data";
 
 const createTransaction = vi.hoisted(() => vi.fn());
@@ -36,10 +37,10 @@ describe("transaction save feedback", () => {
     expect(dateButton.compareDocumentPosition(keypad) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(keypad.compareDocumentPosition(saveButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // The account is one row showing the chosen account. Others open from it, never from a scroller.
-    expect(within(accountsRow).getAllByRole("button")).toHaveLength(1);
-    expect(within(accountsRow).getByRole("button", { name: /^From: ABA USD/ })).toBeVisible();
-    expect(within(accountsRow).queryByRole("button", { name: /ABA KHR/ })).toBeNull();
+    // Every account is one tap away in the rail, with search pinned beside it.
+    expect(within(accountsRow).getAllByRole("button")).toHaveLength(DEMO_ACCOUNTS.length + 1);
+    expect(within(accountsRow).getByRole("button", { name: /^ABA KHR/ })).toHaveAttribute("aria-pressed", "false");
+    expect(within(accountsRow).getByRole("button", { name: "All accounts" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.queryByRole("button", { name: "More options" })).toBeNull();
     expect(saveButton).toBeDisabled();
   });
@@ -70,12 +71,48 @@ describe("transaction save feedback", () => {
     expect(updatedChips[0]).toHaveAccessibleName("Housing");
   });
 
-  it("shows the chosen account with its balance in one row, with nothing to scroll", () => {
+  it("starts on the most recently used wallet and switches account and currency in one tap", async () => {
+    const user = userEvent.setup();
     renderForm();
-    const trigger = within(screen.getByRole("group", { name: "Account" })).getByRole("button");
-    expect(trigger).toHaveTextContent("ABA USD");
-    expect(trigger).toHaveTextContent("$1,842.50");
-    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+    const rail = within(screen.getByRole("group", { name: "Account" }));
+    // With no learned habits, recent activity decides: Cash USD was used last.
+    expect(rail.getByRole("button", { name: "Cash USD, $120.00" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(rail.getByRole("button", { name: /^Wing,/ }));
+    expect(rail.getByRole("button", { name: /^Wing,/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Amount entered")).toHaveTextContent(/^៛$/);
+  });
+
+  it("starts on a main account and lets the sheet star another to the front", async () => {
+    const user = userEvent.setup();
+    render(<QuickAddForm accounts={DEMO_ACCOUNTS} categories={DEMO_CATEGORIES} type="expense" readOnly
+      mainAccountIds={["acc-wing"]} />);
+    const rail = within(screen.getByRole("group", { name: "Account" }));
+    expect(rail.getAllByRole("button")[0]).toHaveAccessibleName(/^Wing,/);
+    expect(rail.getAllByRole("button")[0]).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(rail.getByRole("button", { name: "All accounts" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Account" }));
+    expect(sheet.getByRole("button", { name: "Remove Wing from main accounts" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(sheet.getByRole("button", { name: "Make Investment a main account" }));
+    expect(sheet.getByRole("button", { name: "Remove Investment from main accounts" })).toHaveAttribute("aria-pressed", "true");
+    // Both main accounts now lead; the selection itself does not move.
+    const leading = rail.getAllByRole("button").slice(0, 2).map((pill) => pill.getAttribute("aria-label"));
+    expect(leading.some((name) => name?.startsWith("Investment"))).toBe(true);
+    expect(rail.getByRole("button", { name: /^Wing,/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("leads with the wallet this person uses most for this kind of entry", async () => {
+    createTransaction.mockResolvedValue({ ok: true, data: { id: "saved" } });
+    const user = userEvent.setup();
+    const line = { type: "expense" as const, amount: -100, currency: "KHR" as const, categoryId: null, notes: null, accountId: "acc-truemoney", transferGroupId: null };
+    render(<QuickAddForm accounts={DEMO_ACCOUNTS} categories={DEMO_CATEGORIES} type="expense"
+      accountHabits={learnAccountHabits([line, line, line])} />);
+    const pills = within(screen.getByRole("group", { name: "Account" })).getAllByRole("button");
+    expect(pills[0]).toHaveAccessibleName(/^TrueMoney/);
+    expect(pills[0]).toHaveAttribute("aria-pressed", "true");
+    for (const digit of "500") await user.click(screen.getByRole("button", { name: digit }));
+    await user.click(screen.getByRole("button", { name: /^Save expense/ }));
+    expect(createTransaction.mock.lastCall?.[0]).toMatchObject({ accountId: "acc-truemoney", currency: "KHR" });
   });
 
   it("keeps all five category tiles on screen at once", () => {
@@ -96,7 +133,7 @@ describe("transaction save feedback", () => {
     expect(screen.getByLabelText("Note")).toHaveValue("Coffee");
     expect(screen.getByText("Suggested from your usual entries. You can change the note or category.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^Save expense, 6,000/ }));
-    expect(createTransaction.mock.lastCall?.[0]).toMatchObject({ accountId: "acc-aba-khr", amount: "6000", currency: "KHR", categoryId: "cat-drinks", notes: "Coffee" });
+    expect(createTransaction.mock.lastCall?.[0]).toMatchObject({ accountId: "acc-cash-khr", amount: "6000", currency: "KHR", categoryId: "cat-drinks", notes: "Coffee" });
     await user.clear(screen.getByLabelText("Note"));
     await user.type(screen.getByLabelText("Note"), "Lunch");
     const categoriesRow = screen.getByRole("group", { name: "Category" });
@@ -146,7 +183,7 @@ describe("transaction save feedback", () => {
     await user.click(screen.getByRole("button", { name: /^Save expense, 6,000/ }));
     expect(createTransaction).toHaveBeenCalledWith(
       expect.objectContaining({
-        accountId: "acc-aba-khr",
+        accountId: "acc-cash-khr",
         currency: "KHR",
         amount: "6000",
         categoryId: "cat-drinks",
@@ -238,7 +275,7 @@ describe("transaction save feedback", () => {
   it("searches a distant KHR wallet and a category in dialog sheets and returns focus when dismissed", async () => {
     createTransaction.mockResolvedValue({ ok: true, data: { id: "saved" } });
     const user = userEvent.setup(); renderForm();
-    const allAccountsTrigger = screen.getByRole("button", { name: /^From: ABA USD/ });
+    const allAccountsTrigger = screen.getByRole("button", { name: "All accounts" });
     await user.click(allAccountsTrigger);
     const accountDialog = screen.getByRole("dialog", { name: "Account" });
     await user.type(within(accountDialog).getByRole("searchbox", { name: "Search accounts" }), "TrueMoney");
@@ -270,7 +307,8 @@ describe("transaction save feedback", () => {
     await user.click(screen.getByRole("button", { name: "5" }));
     await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
     expect(screen.getByRole("status", { name: "Save confirmation" })).toHaveTextContent("Saved $5.00");
-    expect(screen.getByLabelText("Amount entered")).toHaveTextContent("$0.00");
+    // Cleared back to the bare symbol: no "$0.00" pretending to be an amount.
+    expect(screen.getByLabelText("Amount entered")).toHaveTextContent(/^\$$/);
   });
 
   it("keeps input on failure and allows a retry", async () => {
@@ -319,7 +357,7 @@ describe("transaction save feedback", () => {
     expect(screen.getByRole("button", { name: "." })).toBeEnabled();
     for (const digit of "12000") await user.click(screen.getByRole("button", { name: digit }));
     await user.click(screen.getByRole("button", { name: /^Save expense, 12,000/ }));
-    expect(createTransaction).toHaveBeenCalledWith(expect.objectContaining({ currency: "KHR", amount: "12000", accountId: DEMO_ACCOUNTS.find(account => account.currency === "KHR")!.accountId }));
+    expect(createTransaction).toHaveBeenCalledWith(expect.objectContaining({ currency: "KHR", amount: "12000", accountId: "acc-cash-khr" }));
     expect(screen.getByRole("status", { name: "Save confirmation" })).toHaveTextContent("12,000៛");
   });
 

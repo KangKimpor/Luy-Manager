@@ -9,7 +9,7 @@
 import { cache } from "react";
 
 import type { Account, AccountBalance } from "@/lib/domain/types";
-import { DEMO_ACCOUNTS } from "@/lib/demo-data";
+import { DEMO_ACCOUNTS, DEMO_MAIN_ACCOUNT_IDS } from "@/lib/demo-data";
 
 import {
   ACCOUNT_BALANCE_COLUMNS,
@@ -47,6 +47,35 @@ export const listAccountBalances = cache(async (): Promise<AccountBalance[]> => 
 /** Only the accounts a new entry should offer: the ones still in use. */
 export const listActiveAccountBalances = cache(async (): Promise<AccountBalance[]> => {
   return (await listAccountBalances()).filter((account) => account.isActive);
+});
+
+/** Postgres "undefined_column": migration 0020 has not reached this database yet. */
+const UNDEFINED_COLUMN = "42703";
+
+/**
+ * The accounts this person marked as main, which lead the entry screens.
+ *
+ * A preference, not a figure: if the column is missing because migration 0020
+ * has not been applied yet, entry falls back to learned use instead of failing
+ * the whole Add screen. Any other error is a real failure and is raised.
+ */
+export const listMainAccountIds = cache(async (): Promise<string[]> => {
+  const context = await dataContext();
+  if (!context) return [...DEMO_MAIN_ACCOUNT_IDS];
+
+  const { data, error } = await context.supabase
+    .from("accounts")
+    .select("id")
+    .eq("user_id", context.userId)
+    .eq("is_main", true)
+    .is("deleted_at", null);
+
+  if (error) {
+    if (error.code === UNDEFINED_COLUMN) return [];
+    throw new DataError("load your main accounts", error);
+  }
+
+  return asRows(data).flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
 });
 
 /** A single account for editing, or null when it does not exist for this user. */

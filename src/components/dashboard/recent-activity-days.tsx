@@ -1,7 +1,7 @@
 import { ArrowRightLeft, ReceiptText, Send } from "@/components/app-icon";
 import { AppLink as Link } from "@/components/app-link";
 import { CategoryIcon, categoryColorToken, RowIconTile } from "@/components/category-icon";
-import { CurrencyBadge, MoneyAmount } from "@/components/money-amount";
+import { MoneyAmount } from "@/components/money-amount";
 import { transferRoutesFor } from "@/components/transaction-row";
 import { activityDays, collapseTransfers } from "@/lib/domain/activity";
 import { categoryLabel } from "@/lib/domain/categories";
@@ -121,7 +121,6 @@ export function RecentActivityDays({
                               : "whitespace-nowrap text-[16px] font-semibold leading-[21px] tracking-[-0.014em] text-ink"
                         }
                       />
-                      <CurrencyBadge currency={transaction.currency} />
                     </div>
                   </li>
                 );

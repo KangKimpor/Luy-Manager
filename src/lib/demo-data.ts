@@ -242,6 +242,9 @@ function transferPair(
   ];
 }
 
+/** The sample person spends from their bank dollars and their riel cash. */
+export const DEMO_MAIN_ACCOUNT_IDS: readonly string[] = ["acc-aba-usd", "acc-cash-khr"];
+
 /** July 2026 activity. Amounts are signed minor units. */
 export const DEMO_TRANSACTIONS: Transaction[] = [
   transaction("t-01", "acc-aba-usd", "income", 160_000, "USD", "cat-salary", "2026-07-01T02:00:00.000Z", "July salary"),

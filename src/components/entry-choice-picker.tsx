@@ -1,10 +1,12 @@
 "use client";
 
-import { Check, ChevronDown, Search, Shapes, X } from "@/components/app-icon";
+import { Check, ChevronDown, Search, Shapes, Star, StarFilled, X } from "@/components/app-icon";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { MoneyAmount } from "@/components/money-amount";
-import type { Money } from "@/lib/money";
+import { ACCOUNT_TYPE_LABELS } from "@/lib/domain/accounts";
+import type { AccountBalance } from "@/lib/domain/types";
+import { formatMoney, money, type Money } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { CategoryIcon } from "@/components/category-icon";
 import { useSheetGesture } from "@/components/use-sheet-gesture";
@@ -17,6 +19,19 @@ export interface EntryChoice {
   group: string;
   keywords?: string;
   icon?: string;
+}
+
+/** One account as a pill in the rail and a row in the sheet. Shared with transfers. */
+export function accountChoiceOf(account: AccountBalance) {
+  return {
+    id: account.accountId,
+    label: account.name,
+    // The balance symbol already names the currency, so the sheet says where the money is.
+    detail: account.institution ?? ACCOUNT_TYPE_LABELS[account.type],
+    balance: money(account.currentBalance, account.currency),
+    group: account.currency,
+    keywords: `${account.institution ?? ""} ${account.type.replaceAll("_", " ")}`,
+  };
 }
 
 /** Quick choices stay one tap away; search reaches every item without scrolling. */
@@ -120,7 +135,40 @@ export function EntryChoicePicker({ label, collection, options, quickIds, select
   }
 }
 
-/** Single-row horizontal chip selector paired with a native <dialog> bottom sheet picker. */
+/**
+ * Scroll a rail sideways only, just enough to show the target.
+ *
+ * scrollIntoView would also scroll the page vertically to the rail, which on the
+ * full-height entry screen jolts the whole layout under the person's thumb.
+ */
+function revealInRail(rail: HTMLElement | null, target: HTMLElement | undefined, smooth: boolean) {
+  if (!target) return;
+  if (!rail) {
+    target.scrollIntoView?.({ inline: "nearest", block: "nearest", behavior: smooth ? "smooth" : "auto" });
+    return;
+  }
+  const left = target.offsetLeft - rail.offsetLeft;
+  const right = left + target.offsetWidth;
+  const inset = 16;
+  let next: number | null = null;
+  if (left - inset < rail.scrollLeft) next = Math.max(0, left - inset);
+  else if (right + inset > rail.scrollLeft + rail.clientWidth) next = right + inset - rail.clientWidth;
+  if (next !== null && typeof rail.scrollTo === "function") {
+    rail.scrollTo({ left: next, behavior: smooth ? "smooth" : "auto" });
+  }
+}
+
+/**
+ * The quick choices on the entry screen, paired with a searchable bottom sheet.
+ *
+ * Categories are a fixed row of tiles. Accounts are a rail: every account as a
+ * pill showing its balance, ordered by how often this person uses it for this
+ * kind of entry, so the likely wallet is the first thing under the thumb and
+ * switching is one tap rather than open, scan, choose. The order is decided by
+ * the caller once, never by the selection, so pills do not jump as you tap.
+ * Search stays pinned at the trailing edge, outside the scroller, so with
+ * twenty accounts it is still one tap away instead of buried at the end.
+ */
 export function HorizontalChoiceRow({
   label,
   collection,
@@ -134,6 +182,8 @@ export function HorizontalChoiceRow({
   leadingCaption,
   triggerLabel,
   searchLabel,
+  mainIds,
+  onToggleMain,
 }: {
   label: string;
   collection: "categories" | "accounts";
@@ -147,12 +197,16 @@ export function HorizontalChoiceRow({
   leadingCaption?: string;
   triggerLabel: string;
   searchLabel?: string;
+  /** Accounts only: the starred main accounts, and how to star one from the sheet. */
+  mainIds?: readonly string[];
+  onToggleMain?: (id: string) => void;
 }) {
   const headingId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const railRef = useRef<HTMLDivElement>(null);
   const prevSelectedRef = useRef<string | null>(selectedId);
 
   const [open, setOpen] = useState(false);
@@ -160,7 +214,6 @@ export function HorizontalChoiceRow({
   const [group, setGroup] = useState<string | null>(null);
 
   const allOptions = dialogOptions ?? rowOptions;
-  const selectedOption = allOptions.find((option) => option.id === selectedId) ?? rowOptions.find((option) => option.id === selectedId);
   const groups = useMemo(() => [...new Set(allOptions.map((option) => option.group))], [allOptions]);
 
   const filtered = useMemo(() => {
@@ -180,9 +233,16 @@ export function HorizontalChoiceRow({
     if (prevSelectedRef.current === selectedId) return;
     prevSelectedRef.current = selectedId;
     if (!selectedId) return;
-    const target = itemRefs.current.get(selectedId);
-    target?.scrollIntoView?.({ inline: "nearest", block: "nearest", behavior: "smooth" });
+    revealInRail(railRef.current, itemRefs.current.get(selectedId), true);
   }, [selectedId]);
+
+  // A prefilled or habitual account may sit past the edge on arrival. Jump, do not glide:
+  // nothing moved from the person's point of view, the screen simply opened there.
+  const initialSelectedRef = useRef(selectedId);
+  useEffect(() => {
+    const initial = initialSelectedRef.current;
+    if (initial) revealInRail(railRef.current, itemRefs.current.get(initial), false);
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -272,31 +332,50 @@ export function HorizontalChoiceRow({
           </button>
         </div>
       ) : (
-        <div role="group" aria-label={label}>
+        <div role="group" aria-label={label} className="acct-rail">
+          <div ref={railRef} className="acct-rail-scroll">
+            {leadingCaption ? (
+              <span className="acct-rail-caption" aria-hidden="true">
+                {leadingCaption}
+              </span>
+            ) : null}
+            {rowOptions.map((option) => {
+              const active = option.id === selectedId;
+              return (
+                <button
+                  key={option.id}
+                  ref={(el) => {
+                    if (el) itemRefs.current.set(option.id, el);
+                    else itemRefs.current.delete(option.id);
+                  }}
+                  type="button"
+                  aria-label={option.balance ? `${option.label}, ${formatMoney(option.balance)}` : option.label}
+                  aria-pressed={active}
+                  onClick={() => handleSelect(option.id)}
+                  className="acct-pill"
+                >
+                  <span className="acct-pill-name">
+                    <span className={cn("dot", option.group === "KHR" ? "dot-khr-ink" : "dot-usd-ink")} aria-hidden="true" />
+                    {option.label}
+                  </span>
+                  {option.balance ? (
+                    <MoneyAmount amount={option.balance} className="acct-pill-balance" />
+                  ) : option.detail ? (
+                    <span className="acct-pill-balance">{option.detail}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
           <button
             ref={triggerRef}
             type="button"
-            aria-label={`${leadingCaption ?? label}: ${selectedOption?.label ?? "none chosen"}. ${triggerLabel}`}
+            aria-label={triggerLabel}
             aria-haspopup="dialog"
             onClick={() => setOpen(true)}
-            className="entry-select"
+            className="acct-rail-more"
           >
-            <span className="entry-select-caption">{leadingCaption ?? label}</span>
-            <span key={selectedId ?? "none"} className="entry-select-value selection-label">
-              {selectedOption ? (
-                <>
-                  <span className="entry-select-name">{selectedOption.label}</span>
-                  {selectedOption.balance ? (
-                    <MoneyAmount amount={selectedOption.balance} className="entry-select-detail" />
-                  ) : selectedOption.detail ? (
-                    <span className="entry-select-detail">{selectedOption.detail}</span>
-                  ) : null}
-                </>
-              ) : (
-                <span className="entry-select-name text-ink-faint">Choose an account</span>
-              )}
-            </span>
-            <ChevronDown size={18} className="text-ink-faint shrink-0" aria-hidden="true" />
+            <Search size={18} aria-hidden="true" />
           </button>
         </div>
       )}
@@ -362,6 +441,12 @@ export function HorizontalChoiceRow({
               />
             </div>
 
+            {onToggleMain && (mainIds?.length ?? 0) === 0 ? (
+              <p className="caption px-1">
+                Star the accounts you use most. They lead this list and are chosen first.
+              </p>
+            ) : null}
+
             {groups.length > 1 ? (
               <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Filter ${collection}`}>
                 {[null, ...groups].map((name) => (
@@ -406,9 +491,10 @@ export function HorizontalChoiceRow({
                       </button>
                     );
                   }
+                  const main = mainIds?.includes(option.id) ?? false;
                   return (
+                    <div key={option.id} className="acct-row-wrap">
                     <button
-                      key={option.id}
                       type="button"
                       aria-label={option.label}
                       aria-pressed={active}
@@ -427,6 +513,18 @@ export function HorizontalChoiceRow({
                       ) : null}
                       {active ? <Check size={18} className="selection-check text-brand shrink-0" aria-hidden="true" /> : <span className="size-[18px] shrink-0" aria-hidden="true" />}
                     </button>
+                    {onToggleMain ? (
+                      <button
+                        type="button"
+                        aria-pressed={main}
+                        aria-label={main ? `Remove ${option.label} from main accounts` : `Make ${option.label} a main account`}
+                        onClick={() => onToggleMain(option.id)}
+                        className="acct-star"
+                      >
+                        {main ? <StarFilled size={18} aria-hidden="true" /> : <Star size={18} aria-hidden="true" />}
+                      </button>
+                    ) : null}
+                    </div>
                   );
                 })}
               </div>

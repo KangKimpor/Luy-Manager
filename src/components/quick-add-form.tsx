@@ -11,7 +11,7 @@ import {
   pressAmountKey,
   truncateForCurrency,
 } from "@/components/amount-keypad";
-import { HorizontalChoiceRow } from "@/components/entry-choice-picker";
+import { accountChoiceOf, HorizontalChoiceRow } from "@/components/entry-choice-picker";
 import { confirmSaved } from "@/components/haptics";
 import { MoneyAmount } from "@/components/money-amount";
 import { Button } from "@/components/ui/button";
@@ -24,8 +24,10 @@ import {
   resolveCategory,
 } from "@/lib/domain/categories";
 import { amountToRawString, type EntryHabit } from "@/lib/domain/entry-habits";
+import { type AccountHabits, NO_ACCOUNT_HABITS, rankAccounts } from "@/lib/domain/account-habits";
 import { TransactionDateField } from "@/components/transaction-date-field";
 import { useEntryDate } from "@/components/use-entry-date";
+import { useMainAccounts } from "@/components/use-main-accounts";
 import { calendarDate, isCalendarDate, transactionDate } from "@/lib/calendar";
 import { createTransaction } from "@/app/actions/transactions";
 import type { AccountBalance, Category, TransactionType } from "@/lib/domain/types";
@@ -36,7 +38,6 @@ import {
   DEFAULT_RATE,
   type ExchangeRate,
   formatMoney,
-  money,
   type Money,
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -44,15 +45,20 @@ import { cn } from "@/lib/utils";
 /**
  * Fast one-screen transaction entry.
  *
- * Every primary entry control (type, amount + currency, account chips,
- * frequent category chips, note + date, keypad, save) fits inside one
+ * Every primary entry control (type, amount + currency, account rail,
+ * frequent category tiles, note + date, keypad, save) fits inside one
  * phone viewport without scrolling. Searchable pickers open in native
  * <dialog> bottom sheets.
+ *
+ * The account starts on the wallet this person uses most for this kind of
+ * entry, and the rail lists the rest in the same order, so the common case
+ * needs no account tap at all and the uncommon one needs one.
  */
 
 /** How many category chips stay visible before the All categories button. */
 const FAVORITE_CATEGORY_LIMIT = 4;
 const NO_CATEGORY_USAGE: Readonly<Record<string, number>> = {};
+const NO_MAIN_ACCOUNTS: readonly string[] = [];
 
 function categoryChoiceOf(category: Category) {
   return {
@@ -70,6 +76,10 @@ interface QuickAddFormProps {
   habits?: readonly EntryHabit[];
   /** How often each category has been picked, so the visible row stays the frequent ones. */
   categoryUsage?: Readonly<Record<string, number>>;
+  /** Which wallets this person uses for what, learned on the server from recent entries. */
+  accountHabits?: AccountHabits;
+  /** Accounts the person starred as main. They lead the rail and the first is preselected. */
+  mainAccountIds?: readonly string[];
   /** Server-resolved habit from `/add?habit=...`, prefilling amount, account, category and note. */
   initialHabit?: EntryHabit | null;
   type: TransactionType;
@@ -89,6 +99,8 @@ export function QuickAddForm({
   categories,
   habits = [],
   categoryUsage = NO_CATEGORY_USAGE,
+  accountHabits = NO_ACCOUNT_HABITS,
+  mainAccountIds = NO_MAIN_ACCOUNTS,
   initialHabit = null,
   type,
   rate: initialRate = DEFAULT_RATE,
@@ -99,23 +111,33 @@ export function QuickAddForm({
   onNoteChange,
 }: QuickAddFormProps) {
   const { date, selectDate, rate, ratePending, dateError } = useEntryDate(initialDate, initialRate, readOnly);
+  const role = type === "income" || type === "refund" ? "income" : "expense";
+  const { mainIds, toggleMain, mainError } = useMainAccounts(mainAccountIds, !readOnly);
+  // Ranked per entry type and by the main accounts, never by the selection, so pills stay put as you tap.
+  const rankedAccounts = useMemo(
+    () => rankAccounts(accounts, accountHabits, role, mainIds),
+    [accounts, accountHabits, role, mainIds],
+  );
   // A pinned shortcut names its wallet. It is only honoured while the wallet still
   // exists in the shortcut's currency, since a KHR amount cannot post to a USD account.
   const prefilledAccount = initialHabit
     ? accounts.find(
         (account) => account.accountId === initialHabit.accountId && account.currency === initialHabit.amount.currency,
-      ) ?? accounts.find((account) => account.currency === initialHabit.amount.currency)
+      ) ?? rankedAccounts.find((account) => account.currency === initialHabit.amount.currency)
     : undefined;
   const matchedHabit = initialHabit && initialHabit.type === type && prefilledAccount ? initialHabit : null;
 
   const [prevType, setPrevType] = useState<TransactionType>(type);
   const [raw, setRaw] = useState(() => (matchedHabit ? amountToRawString(matchedHabit.amount) : ""));
   const [accountId, setAccountId] = useState(
-    () => prefilledAccount?.accountId ?? accounts[0]?.accountId ?? "",
+    () => prefilledAccount?.accountId ?? rankedAccounts[0]?.accountId ?? "",
   );
   const [currency, setCurrency] = useState<CurrencyCode>(
-    () => matchedHabit?.amount.currency ?? accounts[0]?.currency ?? "USD",
+    () => matchedHabit?.amount.currency ?? prefilledAccount?.currency ?? rankedAccounts[0]?.currency ?? "USD",
   );
+  // Once the person picks a wallet, switching Expense and Income keeps it rather than
+  // second-guessing them with the other type's habit.
+  const [accountChosen, setAccountChosen] = useState(Boolean(prefilledAccount));
   const [categoryId, setCategoryId] = useState<string | null | undefined>(
     () => matchedHabit?.categoryId ?? undefined,
   );
@@ -129,6 +151,12 @@ export function QuickAddForm({
     setSaved(null);
     setError(null);
     setCategoryId(undefined);
+    const habitual = rankedAccounts[0];
+    if (!accountChosen && habitual && habitual.accountId !== accountId) {
+      setAccountId(habitual.accountId);
+      setCurrency(habitual.currency);
+      setRaw((current) => truncateForCurrency(current, habitual.currency));
+    }
   }
 
   const note = controlledNote !== undefined ? controlledNote : internalNote;
@@ -179,27 +207,9 @@ export function QuickAddForm({
     ? relevantCategories.find((category) => category.id === suggestedCategoryId)?.id ?? null
     : relevantCategories.some((category) => category.id === categoryId) ? categoryId : null;
 
-  const currencyAccounts = useMemo(
-    () => accounts.filter((account) => account.currency === currency),
-    [accounts, currency],
-  );
-
-  const accountChoiceOf = (account: AccountBalance) => ({
-    id: account.accountId,
-    label: account.name,
-    detail: account.currency,
-    balance: money(account.currentBalance, account.currency),
-    group: account.currency,
-    keywords: `${account.institution ?? ""} ${account.type.replaceAll("_", " ")}`,
-  });
-
-  const allAccountChoices = useMemo(
-    () => accounts.map(accountChoiceOf),
-    [accounts],
-  );
-  const currencyAccountChoices = useMemo(
-    () => currencyAccounts.map(accountChoiceOf),
-    [currencyAccounts],
+  const accountChoices = useMemo(
+    () => rankedAccounts.map(accountChoiceOf),
+    [rankedAccounts],
   );
   const categoryChoices = useMemo(
     () => orderedCategories.map(categoryChoiceOf),
@@ -237,6 +247,7 @@ export function QuickAddForm({
   }
 
   function selectAccount(next: AccountBalance) {
+    setAccountChosen(true);
     setSaved(null);
     setError(null);
     setAccountId(next.accountId);
@@ -300,15 +311,19 @@ export function QuickAddForm({
       <fieldset disabled={pending} className="add-form-fieldset disabled:opacity-70">
         <AmountDisplay
           amount={amount}
+          blank={raw === ""}
           onAmountChange={pending ? undefined : (next) => { setRaw(next); setSaved(null); setError(null); }}
           tone={type === "expense" ? "outflow" : "inflow"}
-          errorText={dateError ?? error}
+          errorText={dateError ?? error ?? mainError}
           hint={converted ? <>~ <MoneyAmount amount={converted} /> at {rate.rate.toLocaleString("en-US", { maximumFractionDigits: 0 })}&#x17DB;</> : null}
           statusNode={statusNode}
           trailing={
             <div className="segmented-control add-ccy-switch" role="group" aria-label="Currency">
               {CURRENCIES.map((code) => {
-                const target = accounts.find((account) => account.currency === code);
+                // The wallet this person uses most in that currency, not merely the first one made.
+                const target = code === currency
+                  ? accounts.find((account) => account.accountId === accountId)
+                  : rankedAccounts.find((account) => account.currency === code);
                 return (
                   <button
                     key={code}
@@ -336,8 +351,7 @@ export function QuickAddForm({
           label="Account"
           collection="accounts"
           leadingCaption={type === "income" ? "Into" : "From"}
-          rowOptions={currencyAccountChoices}
-          dialogOptions={allAccountChoices}
+          rowOptions={accountChoices}
           selectedId={accountId}
           onSelect={(id) => {
             const picked = accounts.find((item) => item.accountId === id);
@@ -345,6 +359,8 @@ export function QuickAddForm({
           }}
           triggerLabel="All accounts"
           searchLabel="Search accounts"
+          mainIds={mainIds}
+          onToggleMain={toggleMain}
         />
 
         <HorizontalChoiceRow

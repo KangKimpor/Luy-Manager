@@ -2,7 +2,7 @@
 
 import { Search, X } from "@/components/app-icon";
 import { useRouter } from "next/navigation";
-import { useOptimistic, useState, useTransition } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 
 import type { AccountBalance, Category } from "@/lib/domain/types";
 import { activityHref, type ActivityParams } from "@/lib/activity-url";
@@ -16,7 +16,15 @@ import { categoryLabel, groupedCategories } from "@/lib/domain/categories";
  * a real URL: shareable, bookmarkable, and correct under the back button. The
  * server does the filtering, which is also why there is no client-side list to keep
  * in sync.
+ *
+ * Search runs as you type, after a short pause, the way a search field does
+ * everywhere else, so there is no separate button to find and tap. Typing
+ * replaces the URL rather than pushing one per pause, so Back leaves Activity
+ * instead of stepping through every prefix of the word.
  */
+
+/** Long enough to skip mid-word keystrokes, short enough to feel immediate. */
+const SEARCH_PAUSE_MS = 350;
 
 const TYPE_CHIPS = [
   { value: "", label: "All" },
@@ -43,12 +51,27 @@ export function TransactionFilters({
     { ...selected, month }, (current, patch) => ({ ...current, ...patch }),
   );
 
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+  }, []);
+
   /** Rebuild the URL with one filter changed, dropping the page. */
-  function go(patch: Record<string, string | undefined>) {
+  function go(patch: Record<string, string | undefined>, replace = false) {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
     startTransition(() => {
       select(patch);
-      router.push(activityHref(optimistic, patch));
+      const href = activityHref(optimistic, patch);
+      if (replace) router.replace(href, { scroll: false });
+      else router.push(href);
     });
+  }
+
+  function searchAfterPause(value: string) {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    const q = value.trim() === "" ? undefined : value.trim();
+    if (q === (optimistic.q ?? undefined)) return;
+    searchTimer.current = setTimeout(() => go({ q }, true), SEARCH_PAUSE_MS);
   }
 
   const hasFilters = Boolean(
@@ -62,6 +85,7 @@ export function TransactionFilters({
           event.preventDefault();
           go({ q: search.trim() === "" ? undefined : search.trim() });
         }}
+        role="search"
         className="flex items-center gap-2"
       >
         <div className="search-wrap">
@@ -71,7 +95,11 @@ export function TransactionFilters({
           <input
             type="search"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              searchAfterPause(event.target.value);
+            }}
+            enterKeyHint="search"
             placeholder="Search notes"
             aria-label="Search notes"
             className="search-input"
@@ -90,12 +118,6 @@ export function TransactionFilters({
             </button>
           ) : null}
         </div>
-        <button
-          type="submit"
-          className="bg-brand text-on-action rounded-pill min-h-11 shrink-0 px-4 text-sm font-semibold"
-        >
-          Search
-        </button>
       </form>
 
       <ChipScroll role="group" aria-label="Filter transactions">

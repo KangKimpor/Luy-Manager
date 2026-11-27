@@ -141,9 +141,18 @@ export function AmountDisplay({
   errorText,
   statusNode,
   trailing,
+  selected = false,
+  blank = false,
   onAmountChange,
 }: {
   amount: Money;
+  /**
+   * Nothing typed yet. The figure shows only the currency symbol, so the screen
+   * waits for a number instead of presenting "$0.00" as if it were one.
+   */
+  blank?: boolean;
+  /** A prefilled figure the next key will replace, shown the way selected text is. */
+  selected?: boolean;
   tone?: keyof typeof TONE_CLASS;
   label?: string;
   hint?: ReactNode;
@@ -167,7 +176,7 @@ export function AmountDisplay({
 
   const activeError = (onAmountChange ? pasteError : null) ?? errorText;
 
-  const formatted = formatMoney(amount);
+  const formatted = blank ? CURRENCY_META[amount.currency].symbol : formatMoney(amount);
 
   return (
     <div className="amount-stage">
@@ -206,6 +215,7 @@ export function AmountDisplay({
         className={cn(
           "amount-display tabular text-center",
           amount.minor === 0 ? "is-empty" : TONE_CLASS[tone],
+          selected && "is-selected",
         )}
       >
         <span key={`${amount.currency}:${amount.minor}`} className="amount-tick inline-block max-w-full">{formatted}</span>

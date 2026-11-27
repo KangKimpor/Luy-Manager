@@ -1,4 +1,4 @@
-import { Plus, Search } from "@/components/app-icon";
+import { Search } from "@/components/app-icon";
 import { AppLink as Link } from "@/components/app-link";
 import { ActivityCalendar } from "@/components/activity-calendar";
 import { CurrencyToggle } from "@/components/currency-toggle";
@@ -83,22 +83,16 @@ export default async function TransactionsPage({ searchParams }: {
 
   return (
     <div className="page-enter mx-auto max-w-4xl space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Period and display currency share one row. Adding lives in the dock and the
+          sidebar, so a second Add button here only competed with the month. */}
+      <div className="flex items-center justify-between gap-2">
         <MonthStepper
+          compact
           label={period.label}
           prevHref={activityHref(params, { month: monthParam(shiftMonth(period, -1)) })}
           nextHref={activityHref(params, { month: monthParam(shiftMonth(period, 1)) })}
         />
-        <div className="flex items-center gap-2">
-          <CurrencyToggle current={currency} />
-          <Link
-            href="/add"
-            aria-label="Add a transaction"
-            className="rounded-pill bg-brand text-on-action flex size-11 shrink-0 items-center justify-center"
-          >
-            <Plus size={20} aria-hidden="true" />
-          </Link>
-        </div>
+        <CurrencyToggle current={currency} />
       </div>
 
       <nav aria-label="Activity view" className="segmented-control segmented-control-full">
@@ -136,7 +130,7 @@ export default async function TransactionsPage({ searchParams }: {
         </Card>
       ) : null}
 
-      <TransactionFilters key={`${month}:${params.q ?? ""}`} accounts={accounts} categories={categories} month={month} selected={params} />
+      <TransactionFilters key={month} accounts={accounts} categories={categories} month={month} selected={params} />
 
       <dl className="stat-group" aria-label="Filtered totals">
         <div className="stat-cell">

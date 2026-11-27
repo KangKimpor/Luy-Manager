@@ -102,9 +102,10 @@ export const TRANSACTION_COLUMNS =
 export const LEDGER_LINE_COLUMNS =
   "id, type, amount, currency, base_amount, base_currency, category_id, occurred_at";
 
-// Slim projection for quick-add habit learning on /add.
+// Slim projection for quick-add habit learning on /add. The account and transfer
+// group let the entry screens rank wallets by use and pair a transfer's two legs.
 export const ENTRY_HABIT_COLUMNS =
-  "type, amount, currency, category_id, notes";
+  "type, amount, currency, category_id, notes, account_id, transfer_group_id";
 
 export const ENTRY_SHORTCUT_COLUMNS =
   "type, amount, currency, note, category_id, account_id";

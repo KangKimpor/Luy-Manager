@@ -38,6 +38,7 @@ No React, no I/O, no Supabase. Ever.
 | `categories.ts` | Shared category catalog, display labels, icons, groups, search aliases and conservative automatic matching |
 | `transactions.ts` | `buildTransaction`, `signedAmount`, `summarizeCashFlow`, `spendingByCategory` |
 | `transfers.ts` | `planTransfer`, `transferInserts`, `describeTransfer` |
+| `account-habits.ts` | `learnAccountHabits`, `rankAccounts`, `usualDestination`: which wallet leads the entry rails, main accounts first |
 | `budgets.ts` | Budget periods and progress |
 
 Builds rows; never writes them.
@@ -132,7 +133,8 @@ delivery into a redirect to `/login`.
 
 **Entry:** `quick-add-form.tsx`, `amount-keypad.tsx`, `transfer-form.tsx`,
 `tender-editor.tsx` (the mixed-currency case), `split-editor.tsx`,
-`edit-transaction-form.tsx`, `add-entry.tsx`.
+`edit-transaction-form.tsx` (the same one-screen surface as Add), `add-entry.tsx`,
+`use-main-accounts.ts` (starred main accounts from the account sheet).
 
 **Lists:** `transaction-list.tsx`, `transaction-row.tsx`,
 `transaction-filters.tsx`, `account-row-actions.tsx`, `budget-row-actions.tsx`.
