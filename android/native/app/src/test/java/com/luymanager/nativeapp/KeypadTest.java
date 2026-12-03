@@ -48,4 +48,27 @@ public class KeypadTest {
     assertEquals("12.", MainActivity.pressAmountKey("12.5", "del"));
     assertEquals("", MainActivity.pressAmountKey("", "del"));
   }
+
+  @Test
+  public void formatKeypadShowsBareSymbolWhenEmptyAndNoTrailingZerosWhenTyping() {
+    assertEquals("$", Money.formatKeypad("", "USD"));
+    assertEquals("$5", Money.formatKeypad("5", "USD"));
+    assertEquals("$5,000", Money.formatKeypad("5000", "USD"));
+    assertEquals("$5.", Money.formatKeypad("5.", "USD"));
+    assertEquals("$5.5", Money.formatKeypad("5.5", "USD"));
+    assertEquals("$5.50", Money.formatKeypad("5.50", "USD"));
+    assertEquals("៛", Money.formatKeypad("", "KHR"));
+    assertEquals("5,000៛", Money.formatKeypad("5000", "KHR"));
+    assertEquals("9,993.55៛", Money.formatKeypad("9993.55", "KHR"));
+  }
+
+  @Test
+  public void parsePastedValidatesCurrencyAndPrecision() {
+    assertEquals("1234.56", Money.parsePasted(" $1,234.56 ", "USD"));
+    assertEquals("9993.55", Money.parsePasted("9,993.55៛", "KHR"));
+    assertEquals("5.20", Money.parsePasted("0005.20 USD", "USD"));
+    assertThrows(IllegalArgumentException.class, () -> Money.parsePasted("5 USD", "KHR"));
+    assertThrows(IllegalArgumentException.class, () -> Money.parsePasted("500៛", "USD"));
+    assertThrows(IllegalArgumentException.class, () -> Money.parsePasted("1.234", "USD"));
+  }
 }

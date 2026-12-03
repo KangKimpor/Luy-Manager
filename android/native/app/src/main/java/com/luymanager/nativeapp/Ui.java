@@ -93,79 +93,36 @@ final class Ui {
     return bg;
   }
 
-  /**
-   * The raised keycap from `.key-btn` and `.add-save-btn`: a hard contact edge underneath, a
-   * thick side wall, a lit top face and a dished centre. CSS draws the contact edge as an outer
-   * box-shadow that takes no layout space; a View cannot paint outside its bounds, so the edge
-   * lives inside the bottom `depth` dp of the view instead and callers pad content by it.
-   *
-   * <p>Pressed, the cap travels down until only a 1dp edge remains, exactly as the web's
-   * `translate: 0 4px` plus shrunken shadow does, so the key's footprint never moves.
-   */
-  android.graphics.drawable.StateListDrawable keycap(
-      int face, int side, int line, int hi, int depth, int wall, int dishSide) {
-    android.graphics.drawable.StateListDrawable states =
-        new android.graphics.drawable.StateListDrawable();
-    states.addState(
-        new int[] {android.R.attr.state_pressed},
-        keycapLayers(face, side, line, hi, depth, depth - 1, 2, dishSide));
-    states.addState(new int[] {}, keycapLayers(face, side, line, hi, depth, 0, wall, dishSide));
-    states.setExitFadeDuration(90);
-    return states;
-  }
-
-  private android.graphics.drawable.LayerDrawable keycapLayers(
-      int face, int side, int line, int hi, int depth, int travel, int wall, int dishSide) {
-    int stroke = Math.max(1, Math.round(1.5f * context.getResources().getDisplayMetrics().density));
-    float radius = dp(999);
-    GradientDrawable contact = new GradientDrawable();
-    contact.setColor(line);
-    contact.setCornerRadius(radius);
-    GradientDrawable body = new GradientDrawable();
-    body.setColor(side);
-    body.setCornerRadius(radius);
-    body.setStroke(stroke, line);
-    GradientDrawable top =
-        new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {hi, face});
-    top.setCornerRadius(radius);
-    GradientDrawable dish =
-        new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {face, hi});
-    dish.setCornerRadius(radius);
-    android.graphics.drawable.LayerDrawable layers =
-        new android.graphics.drawable.LayerDrawable(
-            new android.graphics.drawable.Drawable[] {contact, body, top, dish});
-    int t = dp(travel), d = dp(depth);
-    layers.setLayerInset(0, 0, t + dp(6), 0, 0);
-    layers.setLayerInset(1, 0, t, 0, d - t);
-    layers.setLayerInset(2, stroke, t + stroke, stroke, d - t + dp(wall));
-    layers.setLayerInset(3, dp(dishSide), t + dp(5), dp(dishSide), d - t + dp(11));
-    return layers;
-  }
+  /** Matches `--ease-spring: cubic-bezier(0.32, 0.72, 0, 1)` in `src/app/globals.css`. */
+  static final android.view.animation.PathInterpolator EASE_SPRING =
+      new android.view.animation.PathInterpolator(0.32f, 0.72f, 0f, 1f);
 
   /**
-   * Press feedback for a keycap: the content rides down with the cap instead of the whole view
-   * scaling, which is what `.key-btn:active` does. Reduced motion is honoured by the system
-   * animator scale, so no separate branch is needed.
+   * Press feedback for a flat keypad key: immediate scale-down on touch-down and a keyboard-tap
+   * haptic, mirroring `.key-btn` on the web.
    */
-  <T extends ViewGroup> T keycapPress(T view, int travel, Runnable action) {
+  <T extends View> T flatKeyPress(T view, Runnable action) {
     view.setClickable(true);
     view.setFocusable(true);
     view.setHapticFeedbackEnabled(true);
     view.setOnTouchListener(
         (v, event) -> {
           int act = event.getActionMasked();
-          float to =
-              act == android.view.MotionEvent.ACTION_DOWN
-                  ? dp(travel)
-                  : act == android.view.MotionEvent.ACTION_UP
-                          || act == android.view.MotionEvent.ACTION_CANCEL
-                      ? 0
-                      : -1;
-          if (to >= 0) {
-            ViewGroup group = (ViewGroup) v;
-            for (int i = 0; i < group.getChildCount(); i++)
-              group.getChildAt(i).animate().translationY(to).setDuration(to > 0 ? 0 : 90).start();
-          }
+          if (act == android.view.MotionEvent.ACTION_DOWN)
+            v.animate()
+                .scaleX(0.95f)
+                .scaleY(0.95f)
+                .setDuration(85)
+                .setInterpolator(EASE_SPRING)
+                .start();
+          else if (act == android.view.MotionEvent.ACTION_UP
+              || act == android.view.MotionEvent.ACTION_CANCEL)
+            v.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(150)
+                .setInterpolator(EASE_SPRING)
+                .start();
           return false;
         });
     view.setOnClickListener(
@@ -174,6 +131,16 @@ final class Ui {
           action.run();
         });
     return view;
+  }
+
+  /** One short confirmation haptic on save, matching `confirmSaved()` on the web. */
+  static void confirmHaptic(View view) {
+    if (view == null) return;
+    int flag =
+        android.os.Build.VERSION.SDK_INT >= 30
+            ? android.view.HapticFeedbackConstants.CONFIRM
+            : android.view.HapticFeedbackConstants.KEYBOARD_TAP;
+    view.performHapticFeedback(flag);
   }
 
   private static final android.util.SparseArray<Typeface> FONTS = new android.util.SparseArray<>();
@@ -332,10 +299,20 @@ final class Ui {
         (v, event) -> {
           int act = event.getActionMasked();
           if (act == android.view.MotionEvent.ACTION_DOWN)
-            v.animate().scaleX(scale).scaleY(scale).setDuration(110).start();
+            v.animate()
+                .scaleX(scale)
+                .scaleY(scale)
+                .setDuration(90)
+                .setInterpolator(EASE_SPRING)
+                .start();
           else if (act == android.view.MotionEvent.ACTION_UP
               || act == android.view.MotionEvent.ACTION_CANCEL)
-            v.animate().scaleX(1f).scaleY(1f).setDuration(160).start();
+            v.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(160)
+                .setInterpolator(EASE_SPRING)
+                .start();
           return false;
         });
     view.setOnClickListener(v -> action.run());

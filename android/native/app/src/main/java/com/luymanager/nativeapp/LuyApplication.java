@@ -117,7 +117,7 @@ public final class LuyApplication extends Application {
             } catch (Exception ignored) {
               // The last known rate keeps working; the ledger itself synced.
             }
-            status = "Up to date";
+            status = cloud.lastSyncNotice != null ? cloud.lastSyncNotice : "Up to date";
             lastSyncAt = System.currentTimeMillis();
             blocked = false;
             reauth = false;

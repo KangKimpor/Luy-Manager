@@ -246,4 +246,183 @@ public class CloudClientTest {
     client.validatePrecision();
     assertEquals(1, rpcCalls[0]);
   }
+
+  @Test
+  public void accountPatchUsesOwnerScopedPatchAndBlocksCrossOwner() throws Exception {
+    String user = UUID.randomUUID().toString();
+    String accountId = UUID.randomUUID().toString();
+    ArrayList<String> calls = new ArrayList<>();
+    CloudClient client =
+        new CloudClient(new SessionVault(RuntimeEnvironment.getApplication())) {
+          @Override
+          Response request(String method, String path, Object body, boolean auth, int offset) {
+            calls.add(method + " " + path + " " + body);
+            Response r = new Response();
+            r.status = 204;
+            r.body = "";
+            return r;
+          }
+        };
+    client.session = new JSONObject().put("user", new JSONObject().put("id", user));
+
+    JSONObject okOp =
+        new JSONObject()
+            .put("action", "patch")
+            .put("table", "accounts")
+            .put("id", accountId)
+            .put("user_id", user)
+            .put("fields", new JSONObject().put("is_main", true));
+    client.send(okOp);
+    assertEquals(1, calls.size());
+    assertTrue(calls.get(0).startsWith("PATCH /rest/v1/accounts?id=eq." + accountId + "&user_id=eq." + user));
+
+    JSONObject badOp =
+        new JSONObject(okOp.toString()).put("user_id", UUID.randomUUID().toString());
+    assertThrows(Exception.class, () -> client.send(badOp));
+    assertEquals(1, calls.size());
+  }
+
+  @Test
+  public void rejectedPatchIsDiscardedAndDoesNotBlockTransactionUploads() throws Exception {
+    String user = UUID.randomUUID().toString();
+    String accountId = UUID.randomUUID().toString();
+    JSONObject account =
+        new JSONObject()
+            .put("id", accountId)
+            .put("user_id", user)
+            .put("name", "ABA")
+            .put("currency", "USD")
+            .put("is_active", true)
+            .put("is_main", false)
+            .put("deleted_at", JSONObject.NULL);
+    JSONObject tx =
+        new JSONObject()
+            .put("id", UUID.randomUUID().toString())
+            .put("user_id", user)
+            .put("account_id", accountId)
+            .put("type", "expense")
+            .put("amount", -500L)
+            .put("currency", "USD")
+            .put("occurred_at", "2026-12-03T12:00:00+07:00")
+            .put("category_id", JSONObject.NULL)
+            .put("deleted_at", JSONObject.NULL);
+    final int[] txPosted = {0};
+    CloudClient client =
+        new CloudClient(new SessionVault(RuntimeEnvironment.getApplication())) {
+          @Override
+          void refresh() {}
+
+          @Override
+          void validatePrecision() {}
+
+          @Override
+          Response request(String method, String path, Object body, boolean auth, int offset)
+              throws Exception {
+            Response r = new Response();
+            if ("PATCH".equals(method)) {
+              r.status = 400;
+              r.body = "{\"message\":\"column is_main does not exist\"}";
+              return r;
+            }
+            if ("POST".equals(method) && path.startsWith("/rest/v1/transactions")) {
+              txPosted[0]++;
+              r.status = 201;
+              r.body = "";
+              return r;
+            }
+            r.status = 200;
+            JSONArray rows = new JSONArray();
+            if (path.startsWith("/rest/v1/accounts")) rows.put(account);
+            if (path.startsWith("/rest/v1/transactions")) rows.put(tx);
+            if (path.startsWith("/rest/v1/profiles")) rows.put(new JSONObject().put("id", user));
+            r.body = rows.toString();
+            r.range = "0-0/" + rows.length();
+            return r;
+          }
+        };
+    client.session = new JSONObject().put("user", new JSONObject().put("id", user));
+    LedgerStore store = new LedgerStore(RuntimeEnvironment.getApplication(), user);
+    try {
+      store.commitSnapshot(
+          new JSONObject().put("accounts", new JSONArray().put(account)), new ArrayList<>());
+      store.enqueuePatch("accounts", accountId, user, new JSONObject().put("is_main", true));
+      store.enqueue("transactions", new JSONArray().put(tx));
+      assertEquals(2, store.pendingCount());
+
+      client.sync(store);
+
+      assertEquals(1, txPosted[0]);
+      assertEquals(0, store.pendingCount());
+      assertNotNull(client.lastSyncNotice);
+      assertFalse(store.rows("accounts").getJSONObject(0).optBoolean("is_main", false));
+    } finally {
+      store.close();
+    }
+  }
+
+  @Test
+  public void incrementalSyncReplacesEntryShortcutsSoDeletesDisappear() throws Exception {
+    String user = UUID.randomUUID().toString();
+    String keepId = UUID.randomUUID().toString();
+    String deletedId = UUID.randomUUID().toString();
+    JSONObject keep =
+        new JSONObject()
+            .put("id", keepId)
+            .put("user_id", user)
+            .put("type", "expense")
+            .put("currency", "USD")
+            .put("amount", 250L)
+            .put("note", "Coffee")
+            .put("sort_order", 0);
+    JSONObject removed =
+        new JSONObject()
+            .put("id", deletedId)
+            .put("user_id", user)
+            .put("type", "expense")
+            .put("currency", "USD")
+            .put("amount", 500L)
+            .put("note", "Old snack")
+            .put("sort_order", 1);
+
+    CloudClient client =
+        new CloudClient(new SessionVault(RuntimeEnvironment.getApplication())) {
+          @Override
+          void refresh() {}
+
+          @Override
+          void validatePrecision() {}
+
+          @Override
+          Response request(String method, String path, Object body, boolean auth, int offset) {
+            Response r = new Response();
+            r.status = 200;
+            JSONArray rows = new JSONArray();
+            if (path.startsWith("/rest/v1/entry_shortcuts")) {
+              assertFalse(path.contains("updated_at=gte."));
+              rows.put(keep);
+            }
+            r.body = rows.toString();
+            r.range = "0-0/" + rows.length();
+            return r;
+          }
+        };
+    client.session = new JSONObject().put("user", new JSONObject().put("id", user));
+    LedgerStore store = new LedgerStore(RuntimeEnvironment.getApplication(), user);
+    try {
+      store.commitSnapshot(
+          new JSONObject()
+              .put("entry_shortcuts", new JSONArray().put(keep).put(removed)),
+          new ArrayList<>());
+      store.setLastSyncedAt(System.currentTimeMillis() - 10_000L);
+      assertEquals(2, store.rows("entry_shortcuts").length());
+
+      client.sync(store);
+
+      JSONArray after = store.rows("entry_shortcuts");
+      assertEquals(1, after.length());
+      assertEquals(keepId, after.getJSONObject(0).getString("id"));
+    } finally {
+      store.close();
+    }
+  }
 }

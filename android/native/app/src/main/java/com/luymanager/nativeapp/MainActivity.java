@@ -77,7 +77,9 @@ public final class MainActivity extends Activity {
   JSONArray accounts = new JSONArray(),
       categories = new JSONArray(),
       transactions = new JSONArray(),
-      budgets = new JSONArray();
+      budgets = new JSONArray(),
+      shortcuts = new JSONArray();
+  AccountHabits accountHabits = new AccountHabits();
   private JSONArray indexedAccountsRef, indexedCategoriesRef, indexedTransactionsRef;
   private int indexedAccountsLen = -1, indexedCategoriesLen = -1, indexedTransactionsLen = -1;
   private final HashMap<String, JSONObject> accountById = new HashMap<>();
@@ -100,6 +102,8 @@ public final class MainActivity extends Activity {
   Spinner account, category, destination;
   LocalDate date = LocalDate.now(CAMBODIA);
   boolean transferMoreOpen = false;
+  boolean accountChosen = false, toChosen = false;
+  Runnable entryAccountsRefresh;
 
   SharedPreferences draft() {
     return getSharedPreferences("draft-" + owner(), 0);
@@ -258,11 +262,17 @@ public final class MainActivity extends Activity {
             .edit()
             .putString("amount", amount.getText().toString())
             .putString("note", note.getText().toString())
-            .putString("account_id", selectedId(account))
+            .putBoolean("account_chosen", accountChosen)
             .putString("mode", MODES[mode])
             .putString("date", date.toString());
+    if (accountChosen) e.putString("account_id", selectedId(account));
+    else e.remove("account_id");
     if (category != null) e.putString("category_id", selectedId(category));
-    if (destination != null) e.putString("destination_id", selectedId(destination));
+    if (destination != null) {
+      e.putBoolean("to_chosen", toChosen);
+      if (toChosen) e.putString("destination_id", selectedId(destination));
+      else e.remove("destination_id");
+    }
     if (received != null) e.putString("received", received.getText().toString());
     e.apply();
   }
@@ -359,14 +369,18 @@ public final class MainActivity extends Activity {
             JSONArray a = source.rows("accounts"),
                 c = source.rows("categories"),
                 t = source.rows("transactions"),
-                b = source.rows("budgets");
+                b = source.rows("budgets"),
+                s = source.rows("entry_shortcuts");
             Ledger summary = new Ledger(a, t);
             ArrayList<JSONObject> sorted = new ArrayList<>();
             for (int i = 0; i < t.length(); i++) sorted.add(t.getJSONObject(i));
             sorted.sort(
-                Comparator.comparing((JSONObject o) -> o.optString("occurred_at")).reversed());
+                Comparator.comparing((JSONObject o) -> o.optString("occurred_at"))
+                    .thenComparing(o -> o.optString("id"))
+                    .reversed());
             JSONArray ordered = new JSONArray();
             for (JSONObject row : sorted) ordered.put(row);
+            AccountHabits learnedHabits = AccountHabits.learn(ordered);
             runOnUiThread(
                 () -> {
                   if (app.store != source || isFinishing()) return;
@@ -374,13 +388,19 @@ public final class MainActivity extends Activity {
                   categories = c;
                   transactions = ordered;
                   budgets = b;
+                  shortcuts = s;
+                  accountHabits = learnedHabits;
                   ledger = summary;
                   dayById.clear();
                   loadedVersion = version;
                   boolean preserve = loaded && tab == 2 && amount != null;
                   loaded = true;
-                  if (preserve && status != null) updateStatus();
-                  else draw();
+                  if (preserve) {
+                    if (status != null) updateStatus();
+                    if (entryAccountsRefresh != null) entryAccountsRefresh.run();
+                  } else {
+                    draw();
+                  }
                 });
           } catch (Exception e) {
             runOnUiThread(() -> error("Could not read the local ledger. It has been preserved."));
@@ -415,6 +435,7 @@ public final class MainActivity extends Activity {
     category = null;
     destination = null;
     keypadTarget = null;
+    entryAccountsRefresh = null;
     root = new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setBackgroundColor(color(R.color.surface));
@@ -446,7 +467,7 @@ public final class MainActivity extends Activity {
     scroll.setClipToPadding(false);
     root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     body = ui.column();
-    body.setPadding(dp(16), dp(4), dp(16), dp(tab == 2 ? 16 : 28));
+    body.setPadding(dp(16), dp(4), dp(16), dp(tab == 2 ? 12 : 28));
     scroll.addView(body);
     try {
       switch (tab) {
@@ -476,8 +497,10 @@ public final class MainActivity extends Activity {
               color(R.color.outflow),
               400));
     }
-    LinearLayout nav = bottomNav();
-    root.addView(nav, ui.fill());
+    // Mirrors web isFormRoute("/add"): the floating dock stays off the entry screen so all
+    // primary controls fit in one viewport on S25 Ultra without scrolling.
+    LinearLayout nav = tab == 2 ? null : bottomNav();
+    if (nav != null) root.addView(nav, ui.fill());
     root.setOnApplyWindowInsetsListener(
         (v, insets) -> {
           int top, bottom, left, right, ime = 0;
@@ -498,10 +521,14 @@ public final class MainActivity extends Activity {
             right = insets.getSystemWindowInsetRight();
           }
           boolean typing = ime > bottom;
-          root.setPadding(left, 0, right, typing ? ime : 0);
+          if (nav == null) {
+            root.setPadding(left, 0, right, Math.max(bottom, ime));
+          } else {
+            root.setPadding(left, 0, right, typing ? ime : 0);
+            nav.setVisibility(typing ? View.GONE : View.VISIBLE);
+            nav.setPadding(dp(12), dp(6), dp(12), Math.max(dp(10), bottom + dp(6)));
+          }
           chrome.setPadding(0, top, 0, 0);
-          nav.setVisibility(typing ? View.GONE : View.VISIBLE);
-          nav.setPadding(dp(16), dp(6), dp(16), Math.max(dp(10), bottom + dp(6)));
           return insets;
         });
     root.requestApplyInsets();
@@ -510,14 +537,14 @@ public final class MainActivity extends Activity {
   /**
    * SiteHeader:
    * - Form route (`tab == 2`): compact top bar with circular `<` back button and centered 17sp title.
-   * - Other routes: top bar with app glyph on root routes (`Home`, `Activity`, `Budgets`) or circular
-   *   back button on sub-routes (`Accounts`, `Settings`), circular Settings button on the right, and
-   *   large in-flow 34sp bold screen title below.
+   * - Other routes: top bar with app glyph on root routes (`Home`, `Activity`, `Accounts`, `Budgets`)
+   *   or circular back button on sub-routes (`Settings`), circular Settings button on the right,
+   *   and large in-flow 34sp bold screen title below.
    */
   LinearLayout appBar() {
     header = ui.column();
     boolean compact = tab == 2;
-    boolean isRoot = tab == 0 || tab == 1 || tab == 5;
+    boolean isRoot = tab == 0 || tab == 1 || tab == 3 || tab == 5;
     LinearLayout topRow = ui.row();
     topRow.setPadding(dp(16), dp(8), dp(16), dp(compact ? 8 : 4));
     topRow.setMinimumHeight(dp(56));
@@ -580,13 +607,13 @@ public final class MainActivity extends Activity {
   }
 
   /**
-   * BottomNav: floating capsule with 4 tabs (`Home`, `Activity`, `Budgets`, `Accounts`) +
-   * separate circular `Add transaction` button on the right, matching `.floating-dock`.
+   * BottomNav: floating capsule with 5 tabs (`Home`, `Activity`, `Accounts`, `Budgets`, `Insights`)
+   * plus separate circular `Add transaction` button on the right, matching `MAIN_NAV` on the web.
    */
   LinearLayout bottomNav() {
     LinearLayout dock = ui.row();
     dock.setGravity(Gravity.CENTER_VERTICAL);
-    dock.setPadding(dp(16), dp(6), dp(16), dp(12));
+    dock.setPadding(dp(12), dp(6), dp(12), dp(12));
 
     LinearLayout capsule = ui.row();
     capsule.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -599,30 +626,32 @@ public final class MainActivity extends Activity {
     String[][] items = {
       {"Home", "home", "0"},
       {"Activity", "expense-list", "1"},
-      {"Budgets", "target", "5"},
-      {"Accounts", "wallet", "3"}
+      {"Accounts", "wallet", "3"},
+      {"Budgets", "pie-chart", "5"},
+      {"Insights", "colum-up", "-1"}
     };
     for (String[] item : items) {
       int target = Integer.parseInt(item[2]);
-      boolean active = tab == target;
+      boolean active = target >= 0 && tab == target;
       int ink = color(active ? R.color.brand : R.color.muted);
       LinearLayout cell = ui.column();
       cell.setGravity(Gravity.CENTER);
-      cell.setMinimumHeight(dp(54));
+      cell.setMinimumHeight(dp(52));
       cell.setContentDescription(item[0]);
       if (active) {
         cell.setBackground(ui.round(color(R.color.brand_soft), 999));
       }
-      cell.addView(ui.icon(item[1], 20, ink));
-      TextView lbl = ui.text(item[0], 11, ink, 600);
-      lbl.setLetterSpacing(-0.008f);
+      cell.addView(ui.icon(item[1], 19, ink));
+      TextView lbl = ui.truncate(ui.text(item[0], 10, ink, 600));
+      lbl.setLetterSpacing(-0.01f);
       cell.addView(lbl, ui.top(ui.wrap(), 2));
+      Runnable navAction = target < 0 ? () -> openWeb("/reports") : () -> go(target);
       capsule.addView(
-          ui.press(cell, 0.96f, () -> go(target)), new LinearLayout.LayoutParams(0, dp(54), 1));
+          ui.press(cell, 0.96f, navAction), new LinearLayout.LayoutParams(0, dp(52), 1));
     }
-    dock.addView(capsule, new LinearLayout.LayoutParams(0, dp(62), 1));
+    dock.addView(capsule, new LinearLayout.LayoutParams(0, dp(60), 1));
 
-    LinearLayout fab = ui.tile("add", 62, 24, color(R.color.brand), color(R.color.on_action), 0);
+    LinearLayout fab = ui.tile("add", 60, 23, color(R.color.brand), color(R.color.on_action), 0);
     fab.setBackground(ui.round(color(R.color.brand), 999));
     fab.setElevation(dp(8));
     fab.setOutlineSpotShadowColor(color(R.color.brand));
@@ -630,7 +659,7 @@ public final class MainActivity extends Activity {
     fab.setContentDescription("Add transaction");
     dock.addView(
         ui.press(fab, 0.93f, () -> go(2)),
-        ui.start(new LinearLayout.LayoutParams(dp(62), dp(62)), 10));
+        ui.start(new LinearLayout.LayoutParams(dp(60), dp(60)), 8));
     return dock;
   }
 
@@ -675,15 +704,6 @@ public final class MainActivity extends Activity {
     headline.setGravity(Gravity.CENTER);
     headline.setLetterSpacing(-0.025f);
     page.addView(headline, ui.top(ui.wrap(), 16));
-    TextView lead =
-        ui.text(
-            "Sign in once to download your ledger. After that, add entries offline and they sync"
-                + " when you reconnect.",
-            14,
-            color(R.color.muted),
-            400);
-    lead.setGravity(Gravity.CENTER);
-    page.addView(lead, ui.top(ui.wrap(), 8));
     LinearLayout card = ui.card();
     card.setPadding(dp(20), dp(20), dp(20), dp(20));
     card.addView(ui.button("Continue with Google", null, "outline", this::login), ui.fill());
@@ -691,13 +711,6 @@ public final class MainActivity extends Activity {
       TextView problem = ui.text(app.status, 14, color(R.color.outflow), 400);
       card.addView(problem, ui.top(ui.fill(), 12));
     }
-    TextView small =
-        ui.text(
-            "Your ledger stays private on this phone. Keep the web app for reports and settings.",
-            12,
-            color(R.color.faint),
-            400);
-    card.addView(small, ui.top(ui.fill(), 16));
     page.addView(card, ui.top(ui.fill(), 32));
   }
 
@@ -1070,13 +1083,25 @@ public final class MainActivity extends Activity {
     final long minor;
     final String categoryId;
     final String note;
+    final String accountId;
 
-    Habit(String type, String currency, long minor, String categoryId, String note) {
+    Habit(
+        String type,
+        String currency,
+        long minor,
+        String categoryId,
+        String note,
+        String accountId) {
       this.type = type;
       this.currency = currency;
       this.minor = minor;
       this.categoryId = categoryId;
       this.note = note;
+      this.accountId = accountId;
+    }
+
+    String key() {
+      return type + ":" + currency + ":" + minor;
     }
   }
 
@@ -1104,7 +1129,7 @@ public final class MainActivity extends Activity {
       groupCounts.put(choiceKey, groupCounts.getOrDefault(choiceKey, 0) + 1);
       samples
           .computeIfAbsent(key, ignored -> new LinkedHashMap<>())
-          .putIfAbsent(choiceKey, new Habit(type, ccy, amt, catId, n));
+          .putIfAbsent(choiceKey, new Habit(type, ccy, amt, catId, n, null));
     }
     ArrayList<Habit> result = new ArrayList<>();
     for (Map.Entry<String, Integer> entry : totals.entrySet()) {
@@ -1123,9 +1148,73 @@ public final class MainActivity extends Activity {
     return result;
   }
 
-  /** AddAgainStrip: horizontal row of learned entry habits that prefill Add transaction. */
+  /**
+   * Mirrors `mergeEntryHabits` in `src/lib/domain/entry-habits.ts`: pinned `entry_shortcuts`
+   * appear first in `sort_order`, followed by learned habits without duplicates.
+   */
+  ArrayList<Habit> mergedHabits() {
+    ArrayList<JSONObject> pinnedRows = new ArrayList<>();
+    for (int i = 0; i < shortcuts.length(); i++) {
+      JSONObject s = shortcuts.optJSONObject(i);
+      if (s != null) pinnedRows.add(s);
+    }
+    pinnedRows.sort(Comparator.comparingInt(o -> o.optInt("sort_order", 0)));
+
+    ArrayList<Habit> merged = new ArrayList<>();
+    java.util.HashSet<String> seen = new java.util.HashSet<>();
+    for (JSONObject s : pinnedRows) {
+      String type = s.optString("type", "");
+      if (!"expense".equals(type) && !"income".equals(type)) continue;
+      String ccy = s.optString("currency", "");
+      if (!"USD".equals(ccy) && !"KHR".equals(ccy)) continue;
+      long minor = s.optLong("amount", 0L);
+      String catId = s.optString("category_id", "");
+      String noteText = s.optString("note", "").trim();
+      if (minor <= 0 || catId.isEmpty() || noteText.isEmpty()) continue;
+      JSONObject cat = null;
+      try {
+        cat = find(categories, catId);
+      } catch (Exception ignored) {
+      }
+      if (cat == null) continue;
+      JSONArray applies = cat.optJSONArray("applies_to");
+      if (applies != null) {
+        boolean fits = false;
+        for (int k = 0; k < applies.length(); k++) {
+          if (type.equals(applies.optString(k))) {
+            fits = true;
+            break;
+          }
+        }
+        if (!fits) continue;
+      }
+      String accId = s.isNull("account_id") ? null : s.optString("account_id", null);
+      if (accId != null) {
+        boolean accValid = false;
+        for (int k = 0; k < accounts.length(); k++) {
+          JSONObject a = accounts.optJSONObject(k);
+          if (a != null
+              && a.optBoolean("is_active", true)
+              && accId.equals(a.optString("id"))
+              && ccy.equals(a.optString("currency"))) {
+            accValid = true;
+            break;
+          }
+        }
+        if (!accValid) accId = null;
+      }
+      Habit h = new Habit(type, ccy, minor, catId, noteText, accId);
+      if (seen.add(h.key())) merged.add(h);
+    }
+    for (Habit h : learnHabits()) {
+      if (seen.add(h.key())) merged.add(h);
+    }
+    return merged;
+  }
+
+  /** AddAgainStrip: horizontal row of pinned shortcuts and learned habits that prefill Add. */
   LinearLayout addAgainStrip() {
-    ArrayList<Habit> habits = learnHabits();
+    ArrayList<Habit> habits = mergedHabits();
     if (habits.isEmpty()) return null;
     LinearLayout wrap = ui.column();
     LinearLayout head = ui.row();
@@ -1166,17 +1255,30 @@ public final class MainActivity extends Activity {
           0.97f,
           () -> {
             String rawAmt =
-                h.currency.equals("KHR") && h.minor % 100 == 0
-                    ? String.valueOf(h.minor / 100)
-                    : Money.decimal(h.minor);
-            String accId = null;
+                h.minor % 100 == 0 ? String.valueOf(h.minor / 100) : Money.decimal(h.minor);
+            String role = "income".equals(h.type) ? "income" : "expense";
+            ArrayList<JSONObject> activeList = new ArrayList<>();
             for (int k = 0; k < accounts.length(); k++) {
               JSONObject a = accounts.optJSONObject(k);
-              if (a != null
-                  && a.optBoolean("is_active", true)
-                  && h.currency.equals(a.optString("currency"))) {
-                accId = a.optString("id");
-                break;
+              if (a != null && a.optBoolean("is_active", true)) activeList.add(a);
+            }
+            ArrayList<JSONObject> ranked = accountHabits.rank(activeList, role);
+            String accId = null;
+            if (h.accountId != null) {
+              for (JSONObject a : activeList) {
+                if (h.accountId.equals(a.optString("id"))
+                    && h.currency.equals(a.optString("currency"))) {
+                  accId = h.accountId;
+                  break;
+                }
+              }
+            }
+            if (accId == null) {
+              for (JSONObject a : ranked) {
+                if (h.currency.equals(a.optString("currency"))) {
+                  accId = a.optString("id");
+                  break;
+                }
               }
             }
             mode = "income".equals(h.type) ? 1 : 0;
@@ -1187,8 +1289,12 @@ public final class MainActivity extends Activity {
                     .putString("note", h.note)
                     .putString("category_id", h.categoryId)
                     .putString("mode", MODES[mode])
-                    .putString("date", LocalDate.now(CAMBODIA).toString());
+                    .putString("date", LocalDate.now(CAMBODIA).toString())
+                    .putBoolean("account_chosen", accId != null)
+                    .remove("to_chosen")
+                    .remove("destination_id");
             if (accId != null) ed.putString("account_id", accId);
+            else ed.remove("account_id");
             ed.apply();
             tab = 2;
             draw();
@@ -1283,15 +1389,7 @@ public final class MainActivity extends Activity {
     figures.addView(monthFigCell("Left over", netStr, netColor), ui.start(ui.weight(1), 10));
     card.addView(figures, ui.fill());
 
-    card.addView(
-        ui.text(
-            "Converted to " + shown + ". Transfers left out.",
-            12,
-            color(R.color.muted),
-            400),
-        ui.top(ui.fill(), 10));
-
-    card.addView(dailySpendingChart(totalDays, elapsedDays, today), ui.top(ui.fill(), 14));
+    card.addView(dailySpendingChart(totalDays, elapsedDays, today), ui.top(ui.fill(), 16));
     section.addView(card, ui.fill());
     return section;
   }
@@ -1503,7 +1601,6 @@ public final class MainActivity extends Activity {
     LinearLayout right = ui.column();
     right.setGravity(Gravity.END);
     right.addView(rowAmountText(minor, currency, transfer, 16), ui.wrap());
-    right.addView(ui.badge(currency), ui.top(ui.wrap(), 2));
     line.addView(right, ui.start(ui.wrap(), 12));
     return ui.press(line, 0.99f, () -> openEntry(row));
   }
@@ -1755,12 +1852,6 @@ public final class MainActivity extends Activity {
     topBar.addView(monthStepper(true));
     topBar.addView(new View(this), ui.weight(1));
     topBar.addView(currencyToggle());
-    LinearLayout addBtn = ui.tile("add", 36, 18, color(R.color.brand), color(R.color.on_action), 0);
-    addBtn.setBackground(ui.round(color(R.color.brand), 999));
-    addBtn.setContentDescription("Add transaction");
-    topBar.addView(
-        ui.press(addBtn, 0.94f, () -> go(2)),
-        ui.start(new LinearLayout.LayoutParams(dp(36), dp(36)), 8));
     add(topBar);
 
     LinearLayout filterCard = ui.card();
@@ -1961,15 +2052,17 @@ public final class MainActivity extends Activity {
 
   long[] monthFlow(String term) throws Exception {
     long[] flow = new long[3];
+    ArrayList<JSONObject> matched = new ArrayList<>();
     for (int i = 0; i < transactions.length(); i++) {
       JSONObject row = transactions.getJSONObject(i);
       if (!matches(row, term)) continue;
-      flow[2]++;
+      matched.add(row);
       if (isTransfer(row)) continue;
       long minor = Ledger.inCurrency(row, shown, app.usdKhr());
       if (minor >= 0) flow[0] = Money.add(flow[0], minor);
       else flow[1] = Money.add(flow[1], -minor);
     }
+    flow[2] = collapseTransfers(matched).size();
     return flow;
   }
 
@@ -2353,12 +2446,89 @@ public final class MainActivity extends Activity {
     return indices;
   }
 
-  void showAccountPickerDialog(Spinner targetSpinner, ArrayList<JSONObject> active, String title) {
+  void toggleMainAccount(String accountId, boolean nextMain, Runnable onDone) {
+    try {
+      // Never mutate cached JSONObjects from LedgerStore in place; build a fresh accounts array.
+      JSONArray nextAccounts = new JSONArray();
+      for (int i = 0; i < accounts.length(); i++) {
+        JSONObject a = accounts.optJSONObject(i);
+        if (a != null && accountId.equals(a.optString("id"))) {
+          nextAccounts.put(new JSONObject(a.toString()).put("is_main", nextMain));
+        } else if (a != null) {
+          nextAccounts.put(a);
+        }
+      }
+      accounts = nextAccounts;
+      if (onDone != null) onDone.run();
+      LedgerStore storeRef = app.store;
+      String ownerId = owner();
+      if (storeRef != null) {
+        app.worker.execute(
+            () -> {
+              try {
+                storeRef.enqueuePatch(
+                    "accounts", accountId, ownerId, new JSONObject().put("is_main", nextMain));
+                app.schedule();
+                app.sync(() -> runOnUiThread(this::load));
+              } catch (Exception e) {
+                runOnUiThread(() -> error(e.getMessage()));
+              }
+            });
+      }
+    } catch (Exception e) {
+      error(e.getMessage());
+    }
+  }
+
+  void showAccountPickerDialog(
+      Spinner targetSpinner,
+      ArrayList<JSONObject> options,
+      String title,
+      boolean allowStar,
+      Runnable onMainChanged) {
     LinearLayout rootCol = ui.column();
     rootCol.setPadding(dp(20), dp(12), dp(20), dp(8));
-    EditText filterInput = input(rootCol, null, "Search accounts...", false);
-    ScrollView scroller = new ScrollView(this);
+    EditText filterInput = input(rootCol, null, "Search accounts", false);
+
+    String[] groupFilter = {null};
+    LinearLayout groupRow = ui.row();
+    String[] groupNames = {null, "USD", "KHR"};
     LinearLayout listCol = ui.column();
+    Runnable[] renderRef = new Runnable[1];
+
+    Runnable renderGroups =
+        () -> {
+          groupRow.removeAllViews();
+          for (int g = 0; g < groupNames.length; g++) {
+            String code = groupNames[g];
+            boolean on =
+                (code == null && groupFilter[0] == null)
+                    || (code != null && code.equals(groupFilter[0]));
+            TextView pill =
+                ui.text(
+                    code == null ? "All" : code,
+                    12,
+                    color(on ? R.color.on_action : R.color.muted),
+                    on ? 600 : 500);
+            pill.setGravity(Gravity.CENTER);
+            pill.setMinHeight(dp(34));
+            pill.setPadding(dp(14), 0, dp(14), 0);
+            pill.setBackground(ui.round(color(on ? R.color.brand : R.color.fill), 999));
+            groupRow.addView(
+                ui.press(
+                    pill,
+                    0.96f,
+                    () -> {
+                      groupFilter[0] = code;
+                      filterInput.setText("");
+                      if (renderRef[0] != null) renderRef[0].run();
+                    }),
+                g == 0 ? ui.wrap() : ui.start(ui.wrap(), 6));
+          }
+        };
+    rootCol.addView(groupRow, ui.top(ui.fill(), 10));
+
+    ScrollView scroller = new ScrollView(this);
     scroller.addView(listCol);
     rootCol.addView(scroller, ui.top(new LinearLayout.LayoutParams(-1, dp(320)), 10));
 
@@ -2366,25 +2536,32 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle(title)
             .setView(rootCol)
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Close", null)
             .create();
 
-    int currentSel = targetSpinner.getSelectedItemPosition();
-    Runnable renderList =
+    renderRef[0] =
         () -> {
+          renderGroups.run();
           listCol.removeAllViews();
+          int currentSel = targetSpinner.getSelectedItemPosition();
           String q = filterInput.getText().toString().toLowerCase(Locale.ROOT).trim();
-          for (int i = 0; i < active.size(); i++) {
-            JSONObject a = active.get(i);
+          for (int i = 0; i < options.size(); i++) {
+            JSONObject a = options.get(i);
+            String accId = a.optString("id", "");
             String accName = a.optString("name", "");
             String ccy = a.optString("currency", "USD");
-            if (!q.isEmpty()
-                && !accName.toLowerCase(Locale.ROOT).contains(q)
-                && !ccy.toLowerCase(Locale.ROOT).contains(q)) continue;
+            String inst = a.isNull("institution") ? "" : a.optString("institution", "");
+            if (!q.isEmpty()) {
+              String hay = (accName + " " + inst + " " + ccy).toLowerCase(Locale.ROOT);
+              if (!hay.contains(q)) continue;
+            } else if (groupFilter[0] != null && !groupFilter[0].equals(ccy)) {
+              continue;
+            }
             int idx = i;
             boolean sel = idx == currentSel;
+            LinearLayout rowWrap = ui.row();
             LinearLayout item = ui.row();
-            item.setPadding(dp(12), dp(12), dp(12), dp(12));
+            item.setPadding(dp(12), dp(10), dp(8), dp(10));
             if (sel) item.setBackground(ui.round(color(R.color.brand_soft), 14));
             LinearLayout col = ui.column();
             col.addView(
@@ -2394,25 +2571,83 @@ public final class MainActivity extends Activity {
                         15,
                         color(sel ? R.color.brand : R.color.ink),
                         sel ? 600 : 500)));
+            int gIdx =
+                Math.max(
+                    0, java.util.Arrays.asList(ACCOUNT_TYPES).indexOf(a.optString("type", "bank")));
+            String sub = inst.isEmpty() ? ACCOUNT_LABELS[gIdx] : inst;
+            col.addView(
+                ui.truncate(ui.text(sub, 12, color(R.color.faint), 400)), ui.top(ui.wrap(), 1));
+            item.addView(col, ui.weight(1));
             long bal = 0;
             try {
               bal = balance(a);
             } catch (Exception ignored) {
             }
-            col.addView(
-                ui.money(Money.display(bal, ccy), 12, color(R.color.muted), 400),
-                ui.top(ui.wrap(), 2));
-            item.addView(col, ui.weight(1));
-            item.addView(ui.badge(ccy));
-            listCol.addView(
+            item.addView(
+                ui.money(Money.display(bal, ccy), 14, color(R.color.muted), 500),
+                ui.start(ui.wrap(), 8));
+            if (sel) {
+              item.addView(
+                  ui.icon("check-fill", 16, color(R.color.brand)), ui.start(ui.wrap(), 8));
+            }
+            rowWrap.addView(
                 ui.press(
                     item,
                     0.98f,
                     () -> {
+                      if (targetSpinner == account) {
+                        accountChosen = true;
+                      } else if (targetSpinner == destination) {
+                        String clickedId = a.optString("id");
+                        String currentFrom = selectedId(account);
+                        String currentTo = selectedId(destination);
+                        toChosen = true;
+                        if (clickedId.equals(currentFrom) && !currentTo.isEmpty()) {
+                          accountChosen = true;
+                          selectId(account, currentTo);
+                        }
+                      }
                       targetSpinner.setSelection(idx);
                       dialog.dismiss();
                     }),
-                ui.fill());
+                ui.weight(1));
+
+            if (allowStar && !accId.isEmpty()) {
+              boolean isMain = a.optBoolean("is_main", false);
+              LinearLayout starBtn = ui.row();
+              starBtn.setGravity(Gravity.CENTER);
+              starBtn.setMinimumWidth(dp(44));
+              starBtn.setMinimumHeight(dp(44));
+              starBtn.setContentDescription(
+                  isMain
+                      ? "Remove " + accName + " from main accounts"
+                      : "Make " + accName + " a main account");
+              starBtn.addView(
+                  ui.icon(
+                      isMain ? "star-fill" : "star",
+                      18,
+                      color(isMain ? R.color.brand : R.color.faint)));
+              rowWrap.addView(
+                  ui.press(
+                      starBtn,
+                      0.92f,
+                      () ->
+                          toggleMainAccount(
+                              accId,
+                              !isMain,
+                              () -> {
+                                if (onMainChanged != null) onMainChanged.run();
+                                if (renderRef[0] != null) renderRef[0].run();
+                              })),
+                  ui.wrap());
+            }
+            listCol.addView(rowWrap, ui.fill());
+          }
+          if (listCol.getChildCount() == 0) {
+            TextView none = ui.text("No matches.", 14, color(R.color.muted), 400);
+            none.setGravity(Gravity.CENTER);
+            none.setPadding(0, dp(20), 0, dp(20));
+            listCol.addView(none, ui.fill());
           }
         };
     filterInput.addTextChangedListener(
@@ -2422,45 +2657,48 @@ public final class MainActivity extends Activity {
           public void onTextChanged(CharSequence s, int a, int b, int c) {}
 
           public void afterTextChanged(Editable s) {
-            renderList.run();
+            renderRef[0].run();
           }
         });
-    renderList.run();
+    renderRef[0].run();
     dialog.show();
   }
 
   void showCategoryPickerDialog(Spinner catSpinner, ArrayList<JSONObject> options) {
     LinearLayout rootCol = ui.column();
     rootCol.setPadding(dp(20), dp(12), dp(20), dp(8));
-    EditText filterInput = input(rootCol, null, "Search categories...", false);
+    EditText filterInput = input(rootCol, null, "Search categories", false);
     ScrollView scroller = new ScrollView(this);
     LinearLayout listCol = ui.column();
     scroller.addView(listCol);
     rootCol.addView(scroller, ui.top(new LinearLayout.LayoutParams(-1, dp(320)), 10));
 
-    AlertDialog dialog =
-        new AlertDialog.Builder(this)
-            .setTitle("Choose category")
-            .setView(rootCol)
-            .setNegativeButton("Cancel", null)
-            .create();
-
     int currentSel = catSpinner.getSelectedItemPosition();
+    AlertDialog.Builder builder =
+        new AlertDialog.Builder(this)
+            .setTitle("Category")
+            .setView(rootCol)
+            .setNegativeButton("Close", null);
+    if (currentSel > 0) {
+      builder.setNeutralButton("Clear category", (d, w) -> catSpinner.setSelection(0));
+    }
+    AlertDialog dialog = builder.create();
+
     Runnable renderList =
         () -> {
           listCol.removeAllViews();
           String q = filterInput.getText().toString().toLowerCase(Locale.ROOT).trim();
-          for (int i = 0; i < options.size(); i++) {
+          for (int i = 1; i < options.size(); i++) {
             JSONObject c = options.get(i);
-            String label = c == null ? "No category" : categoryLabel(c);
+            String label = categoryLabel(c);
             if (!q.isEmpty() && !label.toLowerCase(Locale.ROOT).contains(q)) continue;
             int idx = i;
             boolean sel = idx == currentSel;
             LinearLayout item = ui.row();
             item.setPadding(dp(12), dp(10), dp(12), dp(10));
             if (sel) item.setBackground(ui.round(color(R.color.brand_soft), 14));
-            String iconName = c == null ? "widget" : Ui.categoryIcon(c);
-            int tint = c == null ? color(R.color.muted) : ui.categoryColor(c);
+            String iconName = Ui.categoryIcon(c);
+            int tint = ui.categoryColor(c);
             item.addView(ui.rowIconTile(iconName, tint));
             item.addView(
                 ui.truncate(
@@ -2470,6 +2708,9 @@ public final class MainActivity extends Activity {
                         color(sel ? R.color.brand : R.color.ink),
                         sel ? 600 : 500)),
                 ui.start(ui.weight(1), 12));
+            if (sel) {
+              item.addView(ui.icon("check-fill", 16, color(R.color.brand)));
+            }
             listCol.addView(
                 ui.press(
                     item,
@@ -2480,6 +2721,12 @@ public final class MainActivity extends Activity {
                     }),
                 ui.fill());
           }
+          if (listCol.getChildCount() == 0) {
+            TextView none = ui.text("No matches.", 14, color(R.color.muted), 400);
+            none.setGravity(Gravity.CENTER);
+            none.setPadding(0, dp(20), 0, dp(20));
+            listCol.addView(none, ui.fill());
+          }
         };
     filterInput.addTextChangedListener(
         new TextWatcher() {
@@ -2495,44 +2742,94 @@ public final class MainActivity extends Activity {
     dialog.show();
   }
 
+  /** Quick Today / Yesterday / custom Date chooser mirroring TransactionDateField on the web. */
+  void showDateChooser(Runnable onUpdated) {
+    LocalDate today = LocalDate.now(CAMBODIA);
+    LocalDate yesterday = today.minusDays(1);
+    LinearLayout box = ui.column();
+    box.setPadding(dp(20), dp(16), dp(20), dp(20));
+    AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+
+    LinearLayout quick = ui.row();
+    LocalDate[] opts = {today, yesterday};
+    String[] labels = {"Today", "Yesterday"};
+    for (int i = 0; i < 2; i++) {
+      LocalDate opt = opts[i];
+      boolean on = date.equals(opt);
+      TextView pill =
+          ui.text(
+              labels[i],
+              14,
+              color(on ? R.color.on_action : R.color.ink),
+              600);
+      pill.setGravity(Gravity.CENTER);
+      pill.setMinHeight(dp(44));
+      pill.setBackground(ui.round(color(on ? R.color.brand : R.color.fill), 999));
+      quick.addView(
+          ui.press(
+              pill,
+              0.96f,
+              () -> {
+                date = opt;
+                onUpdated.run();
+                dialog.dismiss();
+              }),
+          i == 0 ? ui.weight(1) : ui.start(ui.weight(1), 8));
+    }
+    box.addView(quick, ui.fill());
+
+    box.addView(ui.text("Date", 12, color(R.color.muted), 500), ui.top(ui.fill(), 12));
+    LinearLayout dateField = ui.row();
+    dateField.setMinimumHeight(dp(44));
+    dateField.setPadding(dp(14), 0, dp(14), 0);
+    dateField.setBackground(ui.inputBackground());
+    dateField.addView(
+        ui.text(date.format(FULL_DATE_FORMAT), 15, color(R.color.ink), 500), ui.weight(1));
+    dateField.addView(ui.icon("calendar", 16, color(R.color.muted)));
+    box.addView(
+        ui.press(
+            dateField,
+            0.98f,
+            () -> {
+              dialog.dismiss();
+              new DatePickerDialog(
+                      this,
+                      (p, y, m, d) -> {
+                        date = LocalDate.of(y, m + 1, d);
+                        onUpdated.run();
+                      },
+                      date.getYear(),
+                      date.getMonthValue() - 1,
+                      date.getDayOfMonth())
+                  .show();
+            }),
+        ui.top(ui.fill(), 6));
+    dialog.show();
+  }
+
   /**
    * Add transaction (`tab == 2`): 1:1 with `QuickAddForm` and `TransferForm`:
    * 1. Pill segmented control (`Expense`, `Income`, `Transfer`)
-   * 2. Centered `AmountDisplay` (`$0.00` / `0៛`, inline `USD | KHR` pill switch, paste button,
-   *    and `~ converted at 4,100៛` caption)
-   * 3. Horizontal `From` / `Into` account chips (name + balance + `All` button)
-   * 4. Horizontal `Category` chips (top 4 most-used categories + `All` button) or `To` account chips
-   * 5. Single compact row: `Note (optional)` + compact date button (`Today` / `Yesterday` / date)
-   * 6. Pill `AmountKeypad` (`R.color.fill` pills, including `000` when KHR) + full-width pill CTA
+   * 2. Amount stage: `USD | KHR` switch (or currency badge on Transfer) + Paste button on top,
+   *    bare currency symbol when empty and live unpadded entry (`$5`, `$5.`, `$5.5`) centered below,
+   *    plus conversion / error hint line
+   * 3. Ranked `From` / `Into` account rail (starred main accounts first, then recency-weighted use)
+   *    with a pinned circular Search button on the right
+   * 4. 5-tile Category grid (4 top categories + `More`) or ranked `To` account rail (Transfer)
+   * 5. Compact Note + Date pill (+ Transfer More options button) row
+   * 6. Flat rounded keypad (`1-9`, `.`, `0`, `000` for KHR, delete) + full-width pill Save CTA
    */
   void entry() throws Exception {
-    ArrayList<JSONObject> active = new ArrayList<>();
-    ArrayList<String> names = new ArrayList<>(),
-        currencies = new ArrayList<>(),
-        kinds = new ArrayList<>();
+    ArrayList<JSONObject> rawActive = new ArrayList<>();
     for (int i = 0; i < accounts.length(); i++) {
       JSONObject a = accounts.getJSONObject(i);
-      if (a.optBoolean("is_active", true)) {
-        active.add(a);
-        names.add(a.getString("name"));
-        currencies.add(a.getString("currency"));
-        int g = java.util.Arrays.asList(ACCOUNT_TYPES).indexOf(a.optString("type", "bank"));
-        kinds.add(ACCOUNT_ICONS[Math.max(0, g)]);
-      }
+      if (a.optBoolean("is_active", true)) rawActive.add(a);
     }
-    if (active.isEmpty()) {
+    if (rawActive.isEmpty()) {
       LinearLayout card = ui.card();
       card.setPadding(dp(20), dp(20), dp(20), dp(20));
       card.setGravity(Gravity.CENTER_HORIZONTAL);
       card.addView(ui.text("No accounts yet", 16, color(R.color.ink), 600));
-      TextView why =
-          ui.text(
-              "A transaction has to come from somewhere. Add an account first.",
-              14,
-              color(R.color.muted),
-              400);
-      why.setGravity(Gravity.CENTER);
-      card.addView(why, ui.top(ui.wrap(), 10));
       card.addView(
           ui.button("Add an account", null, "primary", this::newAccount), ui.top(ui.fill(), 14));
       add(card);
@@ -2541,8 +2838,22 @@ public final class MainActivity extends Activity {
 
     SharedPreferences saved = draft();
     boolean transfer = mode == 2;
+    String fromRole = transfer ? "from" : mode == 1 ? "income" : "expense";
+    ArrayList<JSONObject> active = new ArrayList<>(accountHabits.rank(rawActive, fromRole));
+    ArrayList<JSONObject> toRanked =
+        transfer ? new ArrayList<>(accountHabits.rank(rawActive, "to")) : active;
 
-    // 1. Segmented mode control (.seg-track + .seg-pill)
+    ArrayList<String> names = new ArrayList<>(),
+        currencies = new ArrayList<>(),
+        kinds = new ArrayList<>();
+    for (JSONObject a : active) {
+      names.add(a.getString("name"));
+      currencies.add(a.getString("currency"));
+      int g = java.util.Arrays.asList(ACCOUNT_TYPES).indexOf(a.optString("type", "bank"));
+      kinds.add(ACCOUNT_ICONS[Math.max(0, g)]);
+    }
+
+    // 1. Segmented mode control
     LinearLayout modes = ui.row();
     modes.setPadding(dp(3), dp(3), dp(3), dp(3));
     modes.setBackground(ui.round(color(R.color.fill), 999));
@@ -2570,6 +2881,7 @@ public final class MainActivity extends Activity {
               () -> {
                 if (next == mode) return;
                 saveDraft();
+                transferMoreOpen = false;
                 mode = next;
                 draw();
               }),
@@ -2581,16 +2893,36 @@ public final class MainActivity extends Activity {
     LinearLayout hiddenSpinners = ui.column();
     account = picker(hiddenSpinners, transfer ? "From" : "Account", names, currencies, kinds);
     account.setTag(active);
-    selectId(account, saved.getString("account_id", null));
+    accountChosen = saved.getBoolean("account_chosen", false);
+    if (accountChosen) selectId(account, saved.getString("account_id", null));
 
+    toChosen = saved.getBoolean("to_chosen", false);
+    ArrayList<String> toNames = new ArrayList<>(),
+        toCurrencies = new ArrayList<>(),
+        toKinds = new ArrayList<>();
     if (transfer) {
-      destination = picker(hiddenSpinners, "To", names, currencies, kinds);
-      destination.setTag(active);
-      selectId(destination, saved.getString("destination_id", null));
-      if (destination.getSelectedItemPosition() == account.getSelectedItemPosition()
-          && active.size() > 1
-          && saved.getString("destination_id", null) == null) {
-        destination.setSelection(account.getSelectedItemPosition() == 0 ? 1 : 0);
+      for (JSONObject a : toRanked) {
+        toNames.add(a.getString("name"));
+        toCurrencies.add(a.getString("currency"));
+        int g = java.util.Arrays.asList(ACCOUNT_TYPES).indexOf(a.optString("type", "bank"));
+        toKinds.add(ACCOUNT_ICONS[Math.max(0, g)]);
+      }
+      destination = picker(hiddenSpinners, "To", toNames, toCurrencies, toKinds);
+      destination.setTag(toRanked);
+      String savedDest = toChosen ? saved.getString("destination_id", null) : null;
+      if (savedDest != null) {
+        selectId(destination, savedDest);
+      } else {
+        JSONObject usual = accountHabits.usualDestination(toRanked, selectedId(account));
+        if (usual != null) selectId(destination, usual.optString("id"));
+      }
+      if (selectedId(destination).equals(selectedId(account)) && toRanked.size() > 1) {
+        for (int i = 0; i < toRanked.size(); i++) {
+          if (!toRanked.get(i).optString("id").equals(selectedId(account))) {
+            destination.setSelection(i);
+            break;
+          }
+        }
       }
     }
 
@@ -2605,9 +2937,7 @@ public final class MainActivity extends Activity {
         JSONArray applies = c.optJSONArray("applies_to");
         boolean fits = applies == null;
         for (int k = 0; applies != null && k < applies.length(); k++) {
-          fits |=
-              applies.optString(k).equals(MODES[mode])
-                  || (mode == 1 && applies.optString(k).equals("refund"));
+          fits |= applies.optString(k).equals(MODES[mode]);
         }
         if (!fits) continue;
         catLabels.add(categoryLabel(c));
@@ -2618,59 +2948,36 @@ public final class MainActivity extends Activity {
       category.setTag(catOptions);
       selectId(category, saved.getString("category_id", null));
     }
-    body.addView(hiddenSpinners, new LinearLayout.LayoutParams(0, 0));
 
-    // 2. Centered AmountDisplay
-    LinearLayout amountSection = ui.column();
-    amountSection.setGravity(Gravity.CENTER_HORIZONTAL);
-    amountSection.setPadding(dp(4), dp(8), dp(4), dp(4));
-
-    FrameLayout amountFrame = new FrameLayout(this);
-    LinearLayout centerCluster = ui.row();
-    centerCluster.setGravity(Gravity.CENTER);
-
-    int tone = color(mode == 1 ? R.color.inflow : R.color.ink);
-    TextView prefix = ui.money("$", 42, tone, 700);
-    centerCluster.addView(prefix);
-
+    // Hidden backing EditText keeps programmatic `activity.amount` and draft tests working
+    // while `amountHero` renders exact live formatted text ("$", "$5", "$5.", "$5,000").
     amount = new EditText(this);
-    amount.setBackground(null);
-    amount.setPadding(0, 0, 0, 0);
-    amount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42);
-    amount.setTypeface(Ui.font(700));
-    amount.setFontFeatureSettings("tnum");
-    amount.setLetterSpacing(-0.035f);
-    amount.setTextColor(tone);
-    amount.setHint("0.00");
-    amount.setHintTextColor(color(R.color.faint));
-    amount.setSingleLine(true);
-    amount.setGravity(Gravity.CENTER);
-    amount.setContentDescription("Amount");
+    amount.setContentDescription("Amount input");
     amount.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
     amount.setShowSoftInputOnFocus(false);
     amount.setText(saved.getString("amount", ""));
     keypadTarget = amount;
-    centerCluster.addView(amount, ui.wrap());
+    hiddenSpinners.addView(amount, new LinearLayout.LayoutParams(0, 0));
+    body.addView(hiddenSpinners, new LinearLayout.LayoutParams(0, 0));
 
-    TextView suffix = ui.money("៛", 42, tone, 700);
-    centerCluster.addView(suffix);
+    // 2. Amount stage: tools row (USD|KHR or currency badge + Paste) above centered hero figure
+    LinearLayout amountSection = ui.column();
+    amountSection.setGravity(Gravity.CENTER_HORIZONTAL);
+    amountSection.setPadding(dp(2), dp(8), dp(2), dp(4));
 
-    LinearLayout pills = ui.row();
-    pills.setPadding(dp(2), dp(2), dp(2), dp(2));
-    pills.setBackground(ui.round(color(R.color.fill), 999));
-    centerCluster.addView(pills, ui.start(ui.wrap(), 10));
+    LinearLayout toolsRow = ui.row();
+    toolsRow.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout leadingTools = ui.row();
+    toolsRow.addView(leadingTools, ui.weight(1));
 
-    FrameLayout.LayoutParams centerLp =
-        new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
-    amountFrame.addView(centerCluster, centerLp);
+    String[] pasteError = {null};
+    Runnable[] updateDisplayRef = new Runnable[1];
 
     LinearLayout pasteBtn =
-        ui.tile("paste", 32, 16, color(R.color.fill), color(R.color.brand), 0);
+        ui.tile("paste", 34, 17, color(R.color.fill), color(R.color.brand), 0);
     pasteBtn.setBackground(ui.round(color(R.color.fill), 999));
-    pasteBtn.setContentDescription("Paste amount from clipboard");
-    FrameLayout.LayoutParams pasteLp =
-        new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.END | Gravity.CENTER_VERTICAL);
-    amountFrame.addView(
+    pasteBtn.setContentDescription("Paste amount");
+    toolsRow.addView(
         ui.press(
             pasteBtn,
             0.94f,
@@ -2678,63 +2985,106 @@ public final class MainActivity extends Activity {
               try {
                 android.content.ClipboardManager cm =
                     (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                if (cm == null
+                    || !cm.hasPrimaryClip()
+                    || cm.getPrimaryClip() == null
+                    || cm.getPrimaryClip().getItemCount() == 0) {
+                  pasteError[0] = "Clipboard is empty.";
+                } else {
                   CharSequence rawClip = cm.getPrimaryClip().getItemAt(0).getText();
-                  if (rawClip != null) {
-                    String cleaned = rawClip.toString().replaceAll("[^0-9.]", "");
-                    if (!cleaned.isEmpty()) {
-                      amount.setText(cleaned);
-                      amount.setSelection(cleaned.length());
-                    }
-                  }
+                  JSONObject curAcc = selectedRow(account);
+                  String curCcy = curAcc == null ? "USD" : curAcc.optString("currency", "USD");
+                  String normalized =
+                      Money.parsePasted(rawClip == null ? "" : rawClip.toString(), curCcy);
+                  pasteError[0] = null;
+                  amount.setText(normalized);
+                  amount.setSelection(normalized.length());
                 }
-              } catch (Exception ignored) {
+              } catch (Exception e) {
+                pasteError[0] =
+                    e.getMessage() != null ? e.getMessage() : "Could not read that amount.";
               }
+              if (updateDisplayRef[0] != null) updateDisplayRef[0].run();
             }),
-        pasteLp);
+        new LinearLayout.LayoutParams(dp(34), dp(34)));
+    amountSection.addView(toolsRow, ui.fill());
 
-    amountSection.addView(amountFrame, ui.fill());
+    int tone = color(mode == 1 ? R.color.inflow : R.color.ink);
+    TextView amountHero = ui.money("$", 56, tone, 700);
+    amountHero.setGravity(Gravity.CENTER);
+    amountHero.setLetterSpacing(-0.024f);
+    amountHero.setContentDescription("Amount");
+    amountHero.setAutoSizeTextTypeUniformWithConfiguration(26, 56, 1, TypedValue.COMPLEX_UNIT_SP);
+    amountHero.setOnClickListener(v -> keypadTarget = amount);
+    LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(-1, dp(72));
+    heroLp.topMargin = dp(4);
+    amountSection.addView(amountHero, heroLp);
 
-    TextView equivHint = ui.money("", 12, color(R.color.muted), 400);
+    TextView equivHint = ui.money("", 13, color(R.color.muted), 400);
     equivHint.setGravity(Gravity.CENTER);
-    equivHint.setVisibility(View.GONE);
-    amountSection.addView(equivHint, ui.top(ui.wrap(), 2));
-    add(amountSection);
+    equivHint.setMinHeight(dp(18));
+    equivHint.setVisibility(View.INVISIBLE);
+    amountSection.addView(equivHint, ui.top(ui.fill(), 2));
+    body.addView(amountSection, ui.top(ui.fill(), 6));
 
-    // 3. Horizontal From / Into account chip strip
-    LinearLayout fromRowWrap = ui.row();
-    fromRowWrap.setGravity(Gravity.CENTER_VERTICAL);
-    TextView fromLabel =
-        ui.caps(mode == 1 ? "INTO" : "FROM", 11, color(R.color.muted), 0.04f);
-    fromRowWrap.addView(fromLabel);
+    // 3. Ranked From / Into account rail with pinned Search button outside the scroller
+    LinearLayout fromRail = ui.row();
+    fromRail.setGravity(Gravity.CENTER_VERTICAL);
     HorizontalScrollView fromScroll = new HorizontalScrollView(this);
     fromScroll.setHorizontalScrollBarEnabled(false);
     LinearLayout fromChips = ui.row();
     fromScroll.addView(fromChips);
-    fromRowWrap.addView(fromScroll, ui.start(ui.weight(1), 8));
-    LinearLayout.LayoutParams fromLp = ui.fill();
-    fromLp.topMargin = dp(10);
-    body.addView(fromRowWrap, fromLp);
+    fromRail.addView(fromScroll, ui.weight(1));
 
-    // 4. Category chip strip (Expense/Income) OR To account chip strip (Transfer)
-    LinearLayout secondRowWrap = ui.row();
-    secondRowWrap.setGravity(Gravity.CENTER_VERTICAL);
-    LinearLayout secondChips = ui.row();
-    HorizontalScrollView secondScroll = new HorizontalScrollView(this);
-    secondScroll.setHorizontalScrollBarEnabled(false);
-    secondScroll.addView(secondChips);
+    Runnable[] renderFromRef = new Runnable[1];
+    Runnable[] renderSecondRef = new Runnable[1];
+    Runnable[] rerankRef = new Runnable[1];
+
+    LinearLayout fromSearch =
+        ui.tile("search", 44, 18, color(R.color.fill), color(R.color.brand), 0);
+    fromSearch.setBackground(ui.round(color(R.color.fill), 999));
+    fromSearch.setContentDescription(transfer ? "All from accounts" : "All accounts");
+    fromRail.addView(
+        ui.press(
+            fromSearch,
+            0.94f,
+            () ->
+                showAccountPickerDialog(
+                    account,
+                    active,
+                    transfer ? "From" : "Account",
+                    true,
+                    () -> {
+                      if (rerankRef[0] != null) rerankRef[0].run();
+                    })),
+        ui.start(new LinearLayout.LayoutParams(dp(44), dp(44)), 8));
+    body.addView(fromRail, ui.top(ui.fill(), 10));
+
+    // 4. 5-Tile Category grid (Expense/Income) OR Ranked To account rail (Transfer)
+    LinearLayout secondWrap = ui.row();
+    secondWrap.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout secondContent = ui.row();
     if (transfer) {
-      TextView toLabel = ui.caps("TO", 11, color(R.color.muted), 0.04f);
-      secondRowWrap.addView(toLabel);
-      secondRowWrap.addView(secondScroll, ui.start(ui.weight(1), 8));
+      HorizontalScrollView toScroll = new HorizontalScrollView(this);
+      toScroll.setHorizontalScrollBarEnabled(false);
+      toScroll.addView(secondContent);
+      secondWrap.addView(toScroll, ui.weight(1));
+      LinearLayout toSearch =
+          ui.tile("search", 44, 18, color(R.color.fill), color(R.color.brand), 0);
+      toSearch.setBackground(ui.round(color(R.color.fill), 999));
+      toSearch.setContentDescription("All to accounts");
+      secondWrap.addView(
+          ui.press(
+              toSearch,
+              0.94f,
+              () -> showAccountPickerDialog(destination, toRanked, "To", false, null)),
+          ui.start(new LinearLayout.LayoutParams(dp(44), dp(44)), 8));
     } else {
-      secondRowWrap.addView(secondScroll, ui.weight(1));
+      secondWrap.addView(secondContent, ui.weight(1));
     }
-    LinearLayout.LayoutParams secondLp = ui.fill();
-    secondLp.topMargin = dp(8);
-    body.addView(secondRowWrap, secondLp);
+    body.addView(secondWrap, ui.top(ui.fill(), 10));
 
-    // 5. Compact Note + Date row
+    // 5. Compact Note + Date (+ More options on Transfer) row
     try {
       date = LocalDate.parse(saved.getString("date", LocalDate.now(CAMBODIA).toString()));
     } catch (Exception e) {
@@ -2753,160 +3103,196 @@ public final class MainActivity extends Activity {
     note.setPadding(dp(14), 0, dp(14), 0);
     note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
     note.setText(saved.getString("note", ""));
-    noteDateRow.addView(note, new LinearLayout.LayoutParams(0, dp(42), 1));
+    noteDateRow.addView(note, new LinearLayout.LayoutParams(0, dp(44), 1));
 
     LinearLayout datePill = ui.row();
     datePill.setGravity(Gravity.CENTER);
-    datePill.setMinimumHeight(dp(42));
+    datePill.setMinimumHeight(dp(44));
     datePill.setPadding(dp(12), 0, dp(12), 0);
-    datePill.setBackground(ui.round(color(R.color.fill), 14));
     datePill.setContentDescription("Choose date");
+    ImageView dateIcon = ui.icon("calendar", 15, color(R.color.ink));
     TextView dateBtnText = ui.text("", 13, color(R.color.ink), 500);
-    datePill.addView(ui.icon("calendar", 15, color(R.color.muted)));
+    datePill.addView(dateIcon);
     datePill.addView(dateBtnText, ui.start(ui.wrap(), 6));
-    Runnable updateDateText =
+    Runnable updateDatePill =
         () -> {
           LocalDate today = LocalDate.now(CAMBODIA);
-          if (date.equals(today)) dateBtnText.setText("Today");
+          boolean isToday = date.equals(today);
+          if (isToday) dateBtnText.setText("Today");
           else if (date.equals(today.minusDays(1))) dateBtnText.setText("Yesterday");
           else dateBtnText.setText(date.format(SHORT_DATE_FORMAT));
+          int tint = color(isToday ? R.color.ink : R.color.brand);
+          datePill.setBackground(ui.round(color(isToday ? R.color.fill : R.color.brand_soft), 12));
+          dateBtnText.setTextColor(tint);
+          dateIcon.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
         };
-    updateDateText.run();
+    updateDatePill.run();
     noteDateRow.addView(
-        ui.press(
-            datePill,
-            0.96f,
-            () ->
-                new DatePickerDialog(
-                        this,
-                        (p, y, m, d) -> {
-                          date = LocalDate.of(y, m + 1, d);
-                          updateDateText.run();
-                        },
-                        date.getYear(),
-                        date.getMonthValue() - 1,
-                        date.getDayOfMonth())
-                    .show()),
-        ui.start(new LinearLayout.LayoutParams(-2, dp(42)), 8));
+        ui.press(datePill, 0.96f, () -> showDateChooser(updateDatePill)),
+        ui.start(new LinearLayout.LayoutParams(-2, dp(44)), 8));
 
+    LinearLayout transferMorePanel = transfer ? ui.column() : null;
+    LinearLayout receivedWrap = transfer ? ui.column() : null;
+    LinearLayout moreBtn = null;
     if (transfer) {
-      LinearLayout morePill = ui.row();
-      morePill.setGravity(Gravity.CENTER);
-      morePill.setMinimumHeight(dp(42));
-      morePill.setPadding(dp(10), 0, dp(10), 0);
-      morePill.setBackground(ui.round(color(R.color.fill), 14));
-      morePill.setContentDescription("More options");
-      morePill.addView(ui.icon("horizontal-switch", 15, color(R.color.ink)));
+      moreBtn = ui.tile("filter", 44, 18, color(R.color.fill), color(R.color.muted), 0);
+      moreBtn.setBackground(ui.round(color(R.color.fill), 999));
+      moreBtn.setContentDescription("More options");
+      LinearLayout moreBtnRef = moreBtn;
+      Runnable updateMorePanel =
+          () -> {
+            boolean expanded =
+                transferMoreOpen || (received != null && !received.getText().toString().trim().isEmpty());
+            transferMorePanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            moreBtnRef.setBackground(
+                ui.round(color(expanded ? R.color.brand : R.color.fill), 999));
+            ImageView ic = (ImageView) moreBtnRef.getChildAt(0);
+            ic.setImageTintList(
+                android.content.res.ColorStateList.valueOf(
+                    color(expanded ? R.color.on_action : R.color.muted)));
+          };
       noteDateRow.addView(
           ui.press(
-              morePill,
-              0.95f,
+              moreBtn,
+              0.94f,
               () -> {
-                int fromIdx = account.getSelectedItemPosition();
-                int toIdx = destination.getSelectedItemPosition();
-                account.setSelection(toIdx);
-                destination.setSelection(fromIdx);
+                transferMoreOpen = !transferMoreOpen;
+                updateMorePanel.run();
               }),
-          ui.start(new LinearLayout.LayoutParams(-2, dp(42)), 6));
-    }
+          ui.start(new LinearLayout.LayoutParams(dp(44), dp(44)), 8));
 
-    LinearLayout.LayoutParams noteDateLp = ui.fill();
-    noteDateLp.topMargin = dp(8);
-    body.addView(noteDateRow, noteDateLp);
+      LinearLayout swapRow = ui.row();
+      swapRow.setGravity(Gravity.CENTER);
+      LinearLayout swapBtn = ui.row();
+      swapBtn.setGravity(Gravity.CENTER);
+      swapBtn.setMinimumHeight(dp(40));
+      swapBtn.setPadding(dp(16), 0, dp(16), 0);
+      swapBtn.setBackground(ui.round(color(R.color.fill), 999));
+      swapBtn.setContentDescription("Swap the two accounts");
+      swapBtn.addView(ui.icon("horizontal-switch", 14, color(R.color.brand)));
+      swapBtn.addView(ui.text("Swap", 12, color(R.color.brand), 600), ui.start(ui.wrap(), 6));
+      swapRow.addView(
+          ui.press(
+              swapBtn,
+              0.96f,
+              () -> {
+                String fromId = selectedId(account);
+                String toId = selectedId(destination);
+                accountChosen = true;
+                toChosen = true;
+                selectId(account, toId);
+                selectId(destination, fromId);
+                amount.setText("");
+                if (received != null) received.setText("");
+              }));
+      transferMorePanel.addView(swapRow, ui.fill());
 
-    if (transfer) {
-      LinearLayout receivedBox = ui.column();
-      received = input(receivedBox, "Amount received", "0.00", true);
+      received = input(receivedWrap, "Amount received", "0.00", true);
       received.setText(saved.getString("received", ""));
       received.setShowSoftInputOnFocus(false);
       received.setOnFocusChangeListener(
           (v, focused) -> {
             if (focused) keypadTarget = received;
           });
-      amount.setOnFocusChangeListener(
-          (v, focused) -> {
-            if (focused) keypadTarget = amount;
-          });
-      TextView hint =
-          ui.text(
-              "The two accounts hold different currencies, so enter what arrived.",
-              12,
-              color(R.color.faint),
-              400);
-      receivedBox.addView(hint, ui.top(ui.fill(), 4));
-      LinearLayout.LayoutParams recLp = ui.fill();
-      recLp.topMargin = dp(8);
-      body.addView(receivedBox, recLp);
+      transferMorePanel.addView(receivedWrap, ui.top(ui.fill(), 8));
+      updateMorePanel.run();
     }
 
-    // 6. Keypad + Save button
-    LinearLayout keypadContainer = ui.column();
-    LinearLayout.LayoutParams kpLp = ui.fill();
-    kpLp.topMargin = dp(10);
-    body.addView(keypadContainer, kpLp);
+    body.addView(noteDateRow, ui.top(ui.fill(), 10));
+    if (transferMorePanel != null) {
+      body.addView(transferMorePanel, ui.top(ui.fill(), 10));
+    }
 
-    // `.add-save-btn`: the keypad's keycap in the brand colour, 54px tall plus a 6px edge.
-    int brand = color(R.color.brand);
-    int saveDepth = 6;
+    // 6. Flat AmountKeypad + Flat Pill Save Button
+    LinearLayout keypadContainer = ui.column();
+    body.addView(keypadContainer, ui.top(ui.fill(), 10));
+
     LinearLayout saveBtn = ui.row();
     saveBtn.setGravity(Gravity.CENTER);
-    saveBtn.setPadding(dp(20), 0, dp(20), dp(saveDepth + 5));
-    saveBtn.setBackground(
-        ui.keycap(
-            brand,
-            Ui.mix(brand, 0xff000000, 0.72f),
-            Ui.mix(brand, 0xff000000, 0.45f),
-            Ui.mix(brand, 0xffffffff, 0.78f),
-            saveDepth,
-            6,
-            10));
+    saveBtn.setMinimumHeight(dp(52));
+    saveBtn.setPadding(dp(20), dp(8), dp(20), dp(8));
+    saveBtn.setBackground(ui.round(color(R.color.brand), 999));
     saveBtn.setContentDescription("Save " + MODES[mode]);
-    android.widget.ImageView saveCheck = ui.icon("check_fill", 18, color(R.color.on_action));
+    ImageView saveCheck = ui.icon("check-fill", 18, color(R.color.on_action));
     saveCheck.setVisibility(View.GONE);
     saveBtn.addView(saveCheck);
     TextView saveLabel = ui.text("Enter an amount", 15, color(R.color.on_action), 600);
     saveBtn.addView(saveLabel, ui.start(ui.wrap(), 6));
-    ui.keycapPress(saveBtn, saveDepth - 2, () -> save(active));
+    ui.press(saveBtn, 0.97f, () -> save());
     LinearLayout.LayoutParams saveLp =
-        new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54 + saveDepth));
-    saveLp.topMargin = dp(8);
+        new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+    saveLp.topMargin = dp(10);
     body.addView(saveBtn, saveLp);
 
-    Runnable updateSaveAndConversion =
+    View[] tripleZeroView = {null};
+    Runnable updateSaveAndDisplay =
         () -> {
-          String code =
-              active
-                  .get(Math.max(0, account.getSelectedItemPosition()))
-                  .optString("currency", "USD");
+          JSONObject fromAcc = selectedRow(account);
+          String code = fromAcc == null ? "USD" : fromAcc.optString("currency", "USD");
+          String raw = amount.getText().toString().trim();
+          boolean blank = raw.isEmpty();
+
+          amountHero.setText(Money.formatKeypad(raw, code));
+          amountHero.setTextColor(blank ? color(R.color.faint) : tone);
+
+          if (tripleZeroView[0] != null) {
+            boolean disable000 = raw.contains(".");
+            tripleZeroView[0].setEnabled(!disable000);
+            tripleZeroView[0].setAlpha(disable000 ? 0.30f : 1f);
+          }
+
           long parsed = 0;
           try {
-            String raw = amount.getText().toString().trim();
-            if (!raw.isEmpty()) parsed = Money.parse(raw);
+            if (!blank) {
+              String parseable = raw.endsWith(".") ? raw + "0" : raw;
+              parsed = Money.parse(parseable);
+            }
           } catch (Exception ignored) {
           }
+
           if (parsed > 0) {
             saveBtn.setAlpha(1f);
             saveCheck.setVisibility(View.VISIBLE);
-            String disp = Money.display(parsed, code);
-            if (transfer) {
-              saveLabel.setText("Move " + disp);
-            } else {
-              saveLabel.setText(
-                  "Save " + MODES[mode] + ", " + disp);
-            }
-            String alt = other(code);
-            long conv = Money.convert(parsed, code, alt, app.usdKhr());
-            equivHint.setText(
-                "~ " + Money.display(conv, alt) + " at " + perDollarText());
-            equivHint.setVisibility(View.VISIBLE);
+            String liveDisp = Money.formatKeypad(raw.replaceFirst("\\.$", ""), code);
+            saveLabel.setText(transfer ? "Move " + liveDisp : "Save " + MODES[mode] + ", " + liveDisp);
           } else {
-            // The web disables Save at zero; it keeps its shape and fades, like `:disabled`.
             saveBtn.setAlpha(0.55f);
             saveCheck.setVisibility(View.GONE);
             saveLabel.setText("Enter an amount");
-            equivHint.setVisibility(View.GONE);
+          }
+
+          if (pasteError[0] != null) {
+            equivHint.setTextColor(color(R.color.outflow));
+            equivHint.setText(pasteError[0]);
+            equivHint.setVisibility(View.VISIBLE);
+          } else if (parsed > 0) {
+            equivHint.setTextColor(color(R.color.muted));
+            if (transfer && destination != null) {
+              JSONObject toAcc = selectedRow(destination);
+              String toCcy = toAcc == null ? code : toAcc.optString("currency", code);
+              if (toAcc != null && !toCcy.equals(code)) {
+                long conv = Money.convert(parsed, code, toCcy, app.usdKhr());
+                equivHint.setText(
+                    toAcc.optString("name")
+                        + " receives ~ "
+                        + Money.display(conv, toCcy)
+                        + " at $1 = "
+                        + perDollarText());
+                equivHint.setVisibility(View.VISIBLE);
+              } else {
+                equivHint.setVisibility(View.INVISIBLE);
+              }
+            } else {
+              String alt = other(code);
+              long conv = Money.convert(parsed, code, alt, app.usdKhr());
+              equivHint.setText("~ " + Money.display(conv, alt) + " at " + perDollarText());
+              equivHint.setVisibility(View.VISIBLE);
+            }
+          } else {
+            equivHint.setVisibility(View.INVISIBLE);
           }
         };
+    updateDisplayRef[0] = updateSaveAndDisplay;
 
     amount.addTextChangedListener(
         new TextWatcher() {
@@ -2915,30 +3301,41 @@ public final class MainActivity extends Activity {
           public void onTextChanged(CharSequence s, int a, int b, int c) {}
 
           public void afterTextChanged(Editable s) {
-            updateSaveAndConversion.run();
+            pasteError[0] = null;
+            updateSaveAndDisplay.run();
           }
         });
 
     Runnable renderFromChips =
         () -> {
           fromChips.removeAllViews();
+          TextView fromCap =
+              ui.text(mode == 1 ? "Into" : "From", 13, color(R.color.muted), 500);
+          fromCap.setPadding(dp(2), 0, dp(8), 0);
+          fromChips.addView(fromCap, ui.wrap());
           int selIdx = Math.max(0, account.getSelectedItemPosition());
           for (int i = 0; i < active.size(); i++) {
             JSONObject a = active.get(i);
             boolean on = i == selIdx;
             int idx = i;
+            String accCcy = a.optString("currency", "USD");
             LinearLayout chip = ui.column();
-            chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+            chip.setPadding(dp(12), dp(7), dp(12), dp(7));
             chip.setBackground(
                 ui.round(
                     color(on ? R.color.brand_soft : R.color.fill),
-                    14,
+                    16,
                     on ? color(R.color.brand) : 0));
+            LinearLayout nameRow = ui.row();
+            View dot = new View(this);
+            dot.setBackground(
+                ui.round(color("KHR".equals(accCcy) ? R.color.khr : R.color.usd), 999));
+            nameRow.addView(dot, new LinearLayout.LayoutParams(dp(6), dp(6)));
             TextView n =
-                ui.truncate(
-                    ui.text(a.optString("name"), 13, color(R.color.ink), 600));
-            n.setMaxWidth(dp(136));
-            chip.addView(n);
+                ui.truncate(ui.text(a.optString("name"), 13, color(R.color.ink), 600));
+            n.setMaxWidth(dp(140));
+            nameRow.addView(n, ui.start(ui.wrap(), 6));
+            chip.addView(nameRow);
             long bal = 0;
             try {
               bal = balance(a);
@@ -2946,52 +3343,53 @@ public final class MainActivity extends Activity {
             }
             chip.addView(
                 ui.money(
-                    Money.display(bal, a.optString("currency", "USD")),
-                    11,
+                    Money.display(bal, accCcy),
+                    12,
                     color(on ? R.color.brand : R.color.muted),
-                    500));
-            ui.press(chip, 0.96f, () -> account.setSelection(idx));
-            fromChips.addView(chip, i == 0 ? ui.wrap() : ui.start(ui.wrap(), 6));
-          }
-          if (active.size() > 3) {
-            LinearLayout allBtn = ui.row();
-            allBtn.setGravity(Gravity.CENTER);
-            allBtn.setMinimumHeight(dp(40));
-            allBtn.setPadding(dp(12), 0, dp(12), 0);
-            allBtn.setBackground(ui.round(color(R.color.fill), 999));
-            allBtn.addView(ui.text("All", 13, color(R.color.ink), 500));
-            fromChips.addView(
-                ui.press(
-                    allBtn,
-                    0.96f,
-                    () ->
-                        showAccountPickerDialog(
-                            account, active, mode == 1 ? "Into account" : "From account")),
-                ui.start(ui.wrap(), 6));
+                    400),
+                ui.top(ui.wrap(), 2));
+            ui.press(
+                chip,
+                0.96f,
+                () -> {
+                  accountChosen = true;
+                  account.setSelection(idx);
+                });
+            fromChips.addView(chip, i == 0 ? ui.wrap() : ui.start(ui.wrap(), 8));
           }
         };
+    renderFromRef[0] = renderFromChips;
 
-    Runnable renderSecondChips =
+    Runnable renderSecond =
         () -> {
-          secondChips.removeAllViews();
+          secondContent.removeAllViews();
           if (transfer) {
+            TextView toCap = ui.text("To", 13, color(R.color.muted), 500);
+            toCap.setPadding(dp(2), 0, dp(8), 0);
+            secondContent.addView(toCap, ui.wrap());
             int selTo = Math.max(0, destination.getSelectedItemPosition());
-            for (int i = 0; i < active.size(); i++) {
-              JSONObject a = active.get(i);
+            for (int i = 0; i < toRanked.size(); i++) {
+              JSONObject a = toRanked.get(i);
               boolean on = i == selTo;
               int idx = i;
+              String accCcy = a.optString("currency", "USD");
               LinearLayout chip = ui.column();
-              chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+              chip.setPadding(dp(12), dp(7), dp(12), dp(7));
               chip.setBackground(
                   ui.round(
                       color(on ? R.color.brand_soft : R.color.fill),
-                      14,
+                      16,
                       on ? color(R.color.brand) : 0));
+              LinearLayout nameRow = ui.row();
+              View dot = new View(this);
+              dot.setBackground(
+                  ui.round(color("KHR".equals(accCcy) ? R.color.khr : R.color.usd), 999));
+              nameRow.addView(dot, new LinearLayout.LayoutParams(dp(6), dp(6)));
               TextView n =
-                  ui.truncate(
-                      ui.text(a.optString("name"), 13, color(R.color.ink), 600));
-              n.setMaxWidth(dp(136));
-              chip.addView(n);
+                  ui.truncate(ui.text(a.optString("name"), 13, color(R.color.ink), 600));
+              n.setMaxWidth(dp(140));
+              nameRow.addView(n, ui.start(ui.wrap(), 6));
+              chip.addView(nameRow);
               long bal = 0;
               try {
                 bal = balance(a);
@@ -2999,28 +3397,29 @@ public final class MainActivity extends Activity {
               }
               chip.addView(
                   ui.money(
-                      Money.display(bal, a.optString("currency", "USD")),
-                      11,
+                      Money.display(bal, accCcy),
+                      12,
                       color(on ? R.color.brand : R.color.muted),
-                      500));
-              ui.press(chip, 0.96f, () -> destination.setSelection(idx));
-              secondChips.addView(chip, i == 0 ? ui.wrap() : ui.start(ui.wrap(), 6));
-            }
-            if (active.size() > 3) {
-              LinearLayout allBtn = ui.row();
-              allBtn.setGravity(Gravity.CENTER);
-              allBtn.setMinimumHeight(dp(40));
-              allBtn.setPadding(dp(12), 0, dp(12), 0);
-              allBtn.setBackground(ui.round(color(R.color.fill), 999));
-              allBtn.addView(ui.text("All", 13, color(R.color.ink), 500));
-              secondChips.addView(
-                  ui.press(
-                      allBtn,
-                      0.96f,
-                      () -> showAccountPickerDialog(destination, active, "To account")),
-                  ui.start(ui.wrap(), 6));
+                      400),
+                  ui.top(ui.wrap(), 2));
+              ui.press(
+                  chip,
+                  0.96f,
+                  () -> {
+                    String clickedId = a.optString("id");
+                    String currentFrom = selectedId(account);
+                    String currentTo = selectedId(destination);
+                    toChosen = true;
+                    if (clickedId.equals(currentFrom) && !currentTo.isEmpty()) {
+                      accountChosen = true;
+                      selectId(account, currentTo);
+                    }
+                    destination.setSelection(idx);
+                  });
+              secondContent.addView(chip, i == 0 ? ui.wrap() : ui.start(ui.wrap(), 8));
             }
           } else {
+            // 5-tile equal-width category row: 4 top categories + More tile (matching Image 1 & 2)
             ArrayList<Integer> topIdx = topCategoryOptionIndices(catOptions, 4);
             int selCat = Math.max(0, category.getSelectedItemPosition());
             if (selCat > 0 && !topIdx.contains(selCat)) {
@@ -3031,92 +3430,217 @@ public final class MainActivity extends Activity {
               int optIdx = topIdx.get(k);
               JSONObject c = catOptions.get(optIdx);
               boolean on = optIdx == selCat;
-              LinearLayout chip = ui.row();
-              chip.setGravity(Gravity.CENTER_VERTICAL);
-              chip.setMinimumHeight(dp(38));
-              chip.setPadding(dp(12), dp(6), dp(12), dp(6));
-              chip.setBackground(
+              LinearLayout tile = ui.column();
+              tile.setGravity(Gravity.CENTER);
+              tile.setMinimumHeight(dp(58));
+              tile.setPadding(dp(4), dp(8), dp(4), dp(8));
+              tile.setBackground(
                   ui.round(
                       color(on ? R.color.brand_soft : R.color.fill),
-                      999,
+                      14,
                       on ? color(R.color.brand) : 0));
-              chip.addView(
-                  ui.icon(
-                      Ui.categoryIcon(c),
-                      15,
-                      color(on ? R.color.brand : R.color.ink)));
-              chip.addView(
-                  ui.text(
-                      categoryLabel(c),
-                      13,
-                      color(on ? R.color.brand : R.color.ink),
-                      on ? 600 : 500),
-                  ui.start(ui.wrap(), 6));
-              ui.press(
-                  chip,
-                  0.96f,
-                  () -> category.setSelection(on ? 0 : optIdx));
-              secondChips.addView(chip, k == 0 ? ui.wrap() : ui.start(ui.wrap(), 6));
+              tile.setContentDescription(categoryLabel(c));
+              tile.addView(
+                  ui.icon(Ui.categoryIcon(c), 21, color(on ? R.color.brand : R.color.ink)));
+              TextView lbl =
+                  ui.truncate(
+                      ui.text(
+                          categoryLabel(c),
+                          11,
+                          color(on ? R.color.brand : R.color.ink),
+                          on ? 600 : 500));
+              lbl.setGravity(Gravity.CENTER);
+              tile.addView(lbl, ui.top(ui.fill(), 4));
+              ui.press(tile, 0.95f, () -> category.setSelection(on ? 0 : optIdx));
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(58), 1);
+              secondContent.addView(tile, k == 0 ? lp : ui.start(lp, 6));
             }
-            LinearLayout allCatBtn = ui.row();
-            allCatBtn.setGravity(Gravity.CENTER_VERTICAL);
-            allCatBtn.setMinimumHeight(dp(38));
-            allCatBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
-            allCatBtn.setBackground(ui.round(color(R.color.fill), 999));
-            allCatBtn.addView(ui.icon("widget", 15, color(R.color.ink)));
-            allCatBtn.addView(
-                ui.text("All", 13, color(R.color.ink), 500), ui.start(ui.wrap(), 6));
-            secondChips.addView(
-                ui.press(
-                    allCatBtn,
-                    0.96f,
-                    () -> showCategoryPickerDialog(category, catOptions)),
-                secondChips.getChildCount() == 0 ? ui.wrap() : ui.start(ui.wrap(), 6));
+            LinearLayout moreTile = ui.column();
+            moreTile.setGravity(Gravity.CENTER);
+            moreTile.setMinimumHeight(dp(58));
+            moreTile.setPadding(dp(4), dp(8), dp(4), dp(8));
+            moreTile.setBackground(ui.round(color(R.color.fill), 14));
+            moreTile.setContentDescription("All categories");
+            moreTile.addView(ui.icon("widget", 21, color(R.color.brand)));
+            TextView moreLbl = ui.truncate(ui.text("More", 11, color(R.color.brand), 600));
+            moreLbl.setGravity(Gravity.CENTER);
+            moreTile.addView(moreLbl, ui.top(ui.fill(), 4));
+            ui.press(moreTile, 0.95f, () -> showCategoryPickerDialog(category, catOptions));
+            LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(0, dp(58), 1);
+            secondContent.addView(
+                moreTile, secondContent.getChildCount() == 0 ? moreLp : ui.start(moreLp, 6));
           }
         };
+    renderSecondRef[0] = renderSecond;
 
     String[] lastCurrency = {""};
+    String[] prevFromId = {selectedId(account)};
+    String[] prevToId = {destination == null ? "" : selectedId(destination)};
+    String[] lastProgFromId = {selectedId(account)};
+    String[] lastProgToId = {destination == null ? "" : selectedId(destination)};
     Runnable currencyChanged =
         () -> {
-          String code =
-              active
-                  .get(Math.max(0, account.getSelectedItemPosition()))
-                  .optString("currency", "USD");
-          prefix.setVisibility(code.equals("USD") ? View.VISIBLE : View.GONE);
-          suffix.setVisibility(code.equals("KHR") ? View.VISIBLE : View.GONE);
-          amount.setHint(code.equals("KHR") ? "0" : "0.00");
-          pills.removeAllViews();
-          for (String c : new String[] {"USD", "KHR"}) {
-            int target = currencies.indexOf(c);
-            boolean on = c.equals(code);
-            TextView pill =
-                ui.text(c, 12, color(on ? R.color.ink : R.color.muted), on ? 600 : 500);
-            pill.setGravity(Gravity.CENTER);
-            pill.setMinHeight(dp(28));
-            pill.setPadding(dp(10), 0, dp(10), 0);
-            if (on) {
-              pill.setBackground(ui.round(color(R.color.surface_raised), 999));
-              pill.setElevation(dp(1));
+          JSONObject cur = selectedRow(account);
+          String code = cur == null ? "USD" : cur.optString("currency", "USD");
+          String curId = cur == null ? "" : cur.optString("id", "");
+
+          if (transfer && destination != null && !curId.equals(prevFromId[0])) {
+            String prev = prevFromId[0];
+            prevFromId[0] = curId;
+            if (!toChosen) {
+              JSONObject usual = accountHabits.usualDestination(toRanked, curId);
+              if (usual != null) {
+                String usualId = usual.optString("id");
+                lastProgToId[0] = usualId;
+                selectId(destination, usualId);
+                prevToId[0] = selectedId(destination);
+              }
+            } else if (curId.equals(selectedId(destination)) && !prev.isEmpty()) {
+              lastProgToId[0] = prev;
+              selectId(destination, prev);
+              prevToId[0] = selectedId(destination);
             }
-            pill.setContentDescription("Use " + c);
-            if (target < 0) pill.setAlpha(0.35f);
-            else ui.press(pill, 0.95f, () -> account.setSelection(target));
-            pills.addView(pill, pills.getChildCount() == 0 ? ui.wrap() : ui.start(ui.wrap(), 2));
+            if (received != null) received.setText("");
           }
+
+          leadingTools.removeAllViews();
+          if (transfer) {
+            leadingTools.addView(ui.badge(code));
+          } else {
+            LinearLayout pills = ui.row();
+            pills.setPadding(dp(2), dp(2), dp(2), dp(2));
+            pills.setBackground(ui.round(color(R.color.fill), 999));
+            for (String c : new String[] {"USD", "KHR"}) {
+              int target = currencies.indexOf(c);
+              boolean on = c.equals(code);
+              TextView pill =
+                  ui.text(c, 12, color(on ? R.color.ink : R.color.muted), on ? 600 : 500);
+              pill.setGravity(Gravity.CENTER);
+              pill.setMinHeight(dp(28));
+              pill.setPadding(dp(11), 0, dp(11), 0);
+              if (on) {
+                pill.setBackground(ui.round(color(R.color.surface_raised), 999));
+                pill.setElevation(dp(1));
+              }
+              pill.setContentDescription("Use " + c);
+              if (target < 0) pill.setAlpha(0.35f);
+              else
+                ui.press(
+                    pill,
+                    0.95f,
+                    () -> {
+                      accountChosen = true;
+                      account.setSelection(target);
+                    });
+              pills.addView(pill, pills.getChildCount() == 0 ? ui.wrap() : ui.start(ui.wrap(), 2));
+            }
+            leadingTools.addView(pills);
+          }
+
           if (!code.equals(lastCurrency[0])) {
             lastCurrency[0] = code;
             keypadContainer.removeAllViews();
-            keypadContainer.addView(keypad(code), ui.fill());
+            tripleZeroView[0] = null;
+            keypadContainer.addView(keypad(code, tripleZeroView), ui.fill());
           }
           renderFromChips.run();
-          updateSaveAndConversion.run();
+          if (transfer) renderSecond.run();
+          updateSaveAndDisplay.run();
         };
+
+    Runnable rerankAccounts =
+        () -> {
+          if (account == null) return;
+          ArrayList<JSONObject> latestActive = new ArrayList<>();
+          for (int i = 0; i < accounts.length(); i++) {
+            JSONObject a = accounts.optJSONObject(i);
+            if (a != null && a.optBoolean("is_active", true)) latestActive.add(a);
+          }
+          if (latestActive.isEmpty()) return;
+
+          String keptFromId = selectedId(account);
+          String keptToId = destination == null ? "" : selectedId(destination);
+
+          ArrayList<JSONObject> nextFrom = accountHabits.rank(latestActive, fromRole);
+          active.clear();
+          active.addAll(nextFrom);
+          names.clear();
+          currencies.clear();
+          kinds.clear();
+          for (JSONObject a : active) {
+            names.add(a.optString("name", ""));
+            currencies.add(a.optString("currency", "USD"));
+            int g = java.util.Arrays.asList(ACCOUNT_TYPES).indexOf(a.optString("type", "bank"));
+            kinds.add(ACCOUNT_ICONS[Math.max(0, g)]);
+          }
+          ((ArrayAdapter<?>) account.getAdapter()).notifyDataSetChanged();
+          if (accountChosen && !keptFromId.isEmpty()) {
+            lastProgFromId[0] = keptFromId;
+            selectId(account, keptFromId);
+          } else {
+            lastProgFromId[0] = active.get(0).optString("id", "");
+            account.setSelection(0);
+          }
+          lastProgFromId[0] = selectedId(account);
+
+          if (transfer && destination != null) {
+            ArrayList<JSONObject> nextTo = accountHabits.rank(latestActive, "to");
+            toRanked.clear();
+            toRanked.addAll(nextTo);
+            toNames.clear();
+            toCurrencies.clear();
+            toKinds.clear();
+            for (JSONObject a : toRanked) {
+              toNames.add(a.optString("name", ""));
+              toCurrencies.add(a.optString("currency", "USD"));
+              int g = java.util.Arrays.asList(ACCOUNT_TYPES).indexOf(a.optString("type", "bank"));
+              toKinds.add(ACCOUNT_ICONS[Math.max(0, g)]);
+            }
+            ((ArrayAdapter<?>) destination.getAdapter()).notifyDataSetChanged();
+            String desiredTo = null;
+            if (toChosen && !keptToId.isEmpty()) {
+              desiredTo = keptToId;
+            } else {
+              JSONObject usual = accountHabits.usualDestination(toRanked, selectedId(account));
+              if (usual != null) desiredTo = usual.optString("id");
+            }
+            if (desiredTo != null && !desiredTo.isEmpty()) {
+              lastProgToId[0] = desiredTo;
+              selectId(destination, desiredTo);
+            }
+            if (selectedId(destination).equals(selectedId(account)) && toRanked.size() > 1) {
+              for (int i = 0; i < toRanked.size(); i++) {
+                String candidate = toRanked.get(i).optString("id");
+                if (!candidate.equals(selectedId(account))) {
+                  lastProgToId[0] = candidate;
+                  destination.setSelection(i);
+                  break;
+                }
+              }
+            }
+            String finalToId = selectedId(destination);
+            lastProgToId[0] = finalToId;
+            if (!finalToId.equals(prevToId[0])) {
+              prevToId[0] = finalToId;
+              if (received != null) received.setText("");
+            }
+          }
+          currencyChanged.run();
+          if (transfer) transferCurrencies();
+        };
+    rerankRef[0] = rerankAccounts;
+    entryAccountsRefresh = rerankAccounts;
 
     account.setOnItemSelectedListener(
         new AdapterView.OnItemSelectedListener() {
           public void onNothingSelected(AdapterView<?> p) {}
 
           public void onItemSelected(AdapterView<?> p, View v, int n, long id) {
+            String curId = selectedId(account);
+            if (!curId.equals(lastProgFromId[0])) {
+              accountChosen = true;
+              lastProgFromId[0] = curId;
+            }
             currencyChanged.run();
             if (destination != null) transferCurrencies();
           }
@@ -3127,8 +3651,18 @@ public final class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> p) {}
 
             public void onItemSelected(AdapterView<?> p, View v, int n, long id) {
-              renderSecondChips.run();
+              String nextToId = selectedId(destination);
+              if (!nextToId.equals(lastProgToId[0])) {
+                toChosen = true;
+                lastProgToId[0] = nextToId;
+              }
+              if (!nextToId.equals(prevToId[0])) {
+                prevToId[0] = nextToId;
+                if (received != null) received.setText("");
+              }
+              renderSecond.run();
               transferCurrencies();
+              updateSaveAndDisplay.run();
             }
           });
     }
@@ -3138,13 +3672,13 @@ public final class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> p) {}
 
             public void onItemSelected(AdapterView<?> p, View v, int n, long id) {
-              renderSecondChips.run();
+              renderSecond.run();
             }
           });
     }
 
     currencyChanged.run();
-    renderSecondChips.run();
+    renderSecond.run();
     if (transfer) transferCurrencies();
   }
 
@@ -3159,13 +3693,10 @@ public final class MainActivity extends Activity {
     if (!crosses && keypadTarget == received) keypadTarget = amount;
   }
 
-  /** AmountKeypad: pill buttons in `R.color.fill` matching `.keypad-btn`. */
+  /** AmountKeypad: flat rounded keys matching `.key-btn` on the web. */
   LinearLayout keypad() {
-    return keypad("USD");
+    return keypad("USD", null);
   }
-
-  /** Contact edge under a keypad key, the `--key-depth` of `.key-btn`. */
-  static final int KEY_DEPTH = 5;
 
   /**
    * Rows of keys exactly as `AmountKeypad` lays them out. Bank KHR keeps two decimals since
@@ -3179,16 +3710,12 @@ public final class MainActivity extends Activity {
     return new String[][] {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, bottom};
   }
 
-  LinearLayout keypad(String currency) {
+  LinearLayout keypad(String currency, View[] tripleZeroOut) {
     LinearLayout grid = ui.column();
     int fill = color(R.color.fill);
-    int line = Ui.mix(color(R.color.outline), fill, 0.70f);
-    int side = Ui.mix(color(R.color.border_subtle), fill, 0.85f);
-    int hi = Ui.mix(fill, 0xffffffff, 0.45f);
     String[][] rows = keypadRows(currency);
-    // The web's 14px row gap is measured between caps; the contact edge sits inside this view.
-    int rowGap = 14 - KEY_DEPTH;
-    int keyHeight = 50 + KEY_DEPTH;
+    int rowGap = 8;
+    int keyHeight = 48;
     for (int r = 0; r < rows.length; r++) {
       LinearLayout keyLine = ui.row();
       grid.addView(keyLine, r == 0 ? ui.fill() : ui.top(ui.fill(), rowGap));
@@ -3196,14 +3723,17 @@ public final class MainActivity extends Activity {
         String key = rows[r][c];
         LinearLayout cell = ui.row();
         cell.setGravity(Gravity.CENTER);
-        cell.setPadding(0, 0, 0, dp(KEY_DEPTH + 5));
-        cell.setBackground(ui.keycap(fill, side, line, hi, KEY_DEPTH, 6, 8));
+        cell.setBackground(ui.round(fill, 14));
         cell.setContentDescription(key.equals("del") ? "Delete last digit" : "Key " + key);
-        if (key.equals("del")) cell.addView(ui.icon("back", 22, color(R.color.ink)));
-        else cell.addView(ui.money(key, "000".equals(key) ? 20 : 24, color(R.color.ink), 500));
-        ui.keycapPress(cell, KEY_DEPTH - 1, () -> press(key));
+        if (key.equals("del")) {
+          cell.addView(ui.icon("back", 21, color(R.color.muted)));
+        } else {
+          cell.addView(ui.money(key, "000".equals(key) ? 18 : 22, color(R.color.ink), 500));
+        }
+        if ("000".equals(key) && tripleZeroOut != null) tripleZeroOut[0] = cell;
+        ui.flatKeyPress(cell, () -> press(key));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(keyHeight), 1);
-        keyLine.addView(cell, c == 0 ? lp : ui.start(lp, 10));
+        keyLine.addView(cell, c == 0 ? lp : ui.start(lp, 8));
       }
     }
     return grid;
@@ -3253,13 +3783,16 @@ public final class MainActivity extends Activity {
     }
   }
 
-  void save(ArrayList<JSONObject> active) {
+  void save() {
     try {
-      long minor = Money.parse(amount.getText().toString().trim());
+      String rawText = amount.getText().toString().trim();
+      if (rawText.endsWith(".")) rawText = rawText.substring(0, rawText.length() - 1);
+      long minor = Money.parse(rawText);
       if (minor <= 0) throw new Exception("Enter an amount above zero");
       String notes = note.getText().toString().trim();
       if (notes.length() > 2000) throw new Exception("Note must be 2000 characters or fewer");
-      JSONObject selected = active.get(account.getSelectedItemPosition());
+      JSONObject selected = selectedRow(account);
+      if (selected == null) throw new Exception("Choose an account");
       String kind = MODES[mode];
       String occurred = date.atTime(12, 0).atZone(CAMBODIA).toOffsetDateTime().toString();
       JSONObject row =
@@ -3275,13 +3808,22 @@ public final class MainActivity extends Activity {
               .put("created_via", "android");
       JSONArray rows = new JSONArray();
       if (kind.equals("transfer")) {
-        JSONObject to = active.get(destination.getSelectedItemPosition());
+        JSONObject to = selectedRow(destination);
+        if (to == null) throw new Exception("Choose a destination account");
         if (to.getString("id").equals(selected.getString("id")))
           throw new Exception("Choose a different destination account");
         long incoming = minor;
-        if (!to.getString("currency").equals(selected.getString("currency"))) {
-          incoming = Money.parse(received.getText().toString().trim());
-          if (incoming <= 0) throw new Exception("Enter the amount received");
+        String fromCcy = selected.getString("currency");
+        String toCcy = to.getString("currency");
+        if (!toCcy.equals(fromCcy)) {
+          String override = received == null ? "" : received.getText().toString().trim();
+          if (override.isEmpty()) {
+            incoming = Money.convert(minor, fromCcy, toCcy, app.usdKhr());
+          } else {
+            if (override.endsWith(".")) override = override.substring(0, override.length() - 1);
+            incoming = Money.parse(override);
+          }
+          if (incoming <= 0) throw new Exception("Enter an amount received above zero");
         }
         String group = UUID.randomUUID().toString();
         row.put("transfer_group_id", group);
@@ -3290,7 +3832,7 @@ public final class MainActivity extends Activity {
                 .put("id", UUID.randomUUID().toString())
                 .put("account_id", to.getString("id"))
                 .put("amount", incoming)
-                .put("currency", to.getString("currency"));
+                .put("currency", toCcy);
         rows.put(row).put(other);
       } else {
         String id = selectedId(category);
@@ -3298,7 +3840,12 @@ public final class MainActivity extends Activity {
         rows.put(row);
       }
       app.store.enqueue("transactions", rows);
+      Ui.confirmHaptic(root);
       draft().edit().clear().commit();
+      transferMoreOpen = false;
+      accountChosen = false;
+      toChosen = false;
+      entryAccountsRefresh = null;
       amount = null;
       ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
           .hideSoftInputFromWindow(root.getWindowToken(), 0);
@@ -3409,12 +3956,8 @@ public final class MainActivity extends Activity {
     LinearLayout ccyRow = ui.row();
     ccyRow.setPadding(dp(16), dp(14), dp(16), dp(14));
     ccyRow.addView(ui.rowIconTile("dollar", color(R.color.brand)));
-    LinearLayout ccyWords = ui.column();
-    ccyWords.addView(ui.text("Display currency", 16, color(R.color.ink), 500));
-    ccyWords.addView(
-        ui.text("Totals and charts convert to " + shown, 12, color(R.color.muted), 400),
-        ui.top(ui.wrap(), 2));
-    ccyRow.addView(ccyWords, ui.start(ui.weight(1), 12));
+    ccyRow.addView(
+        ui.text("Display currency", 16, color(R.color.ink), 500), ui.start(ui.weight(1), 12));
     ccyRow.addView(currencyToggle());
     prefCard.addView(ccyRow, ui.fill());
     prefCard.addView(ui.divider());
@@ -3423,7 +3966,7 @@ public final class MainActivity extends Activity {
         moreRow(
             "horizontal-switch",
             "Exchange rate",
-            "$1 = " + perDollarText() + " · Tap to change in Settings",
+            "$1 = " + perDollarText(),
             false,
             () -> openWeb("/settings")),
         ui.fill());
@@ -3461,24 +4004,20 @@ public final class MainActivity extends Activity {
           ui.fill());
       list.addView(ui.divider());
     }
-    list.addView(
-        moreRow("target", "Budgets", "Stay on top of your monthly limits", false, () -> go(5)),
-        ui.fill());
+    list.addView(moreRow("target", "Budgets", null, false, () -> go(5)), ui.fill());
     list.addView(ui.divider());
-    list.addView(
-        moreRow("wallet", "Accounts", "Every account in Dollars and Riel", false, () -> go(3)),
-        ui.fill());
+    list.addView(moreRow("wallet", "Accounts", null, false, () -> go(3)), ui.fill());
     String[][] webAreas = {
-      {"colum-up", "Insights & reports", "Spending, trends and the overall report", "/reports"},
-      {"calendar", "Calendar and filters", "Calendar view, filters and recently deleted", "/transactions"},
-      {"target", "Manage budgets", "Create and change budgets", "/budgets"},
-      {"wallet", "Manage accounts", "Add, edit and archive accounts", "/accounts"},
-      {"setting-line", "Web settings", "Currency, exchange rate and Telegram", "/settings"},
-      {"layers", "Full web app", "Open every screen of the website", "/"}
+      {"colum-up", "Insights & reports", "/reports"},
+      {"calendar", "Calendar and filters", "/transactions"},
+      {"target", "Manage budgets", "/budgets"},
+      {"wallet", "Manage accounts", "/accounts"},
+      {"setting-line", "Web settings", "/settings"},
+      {"layers", "Full web app", "/"}
     };
     for (String[] area : webAreas) {
       list.addView(ui.divider());
-      list.addView(moreRow(area[0], area[1], area[2], false, () -> openWeb(area[3])), ui.fill());
+      list.addView(moreRow(area[0], area[1], null, false, () -> openWeb(area[2])), ui.fill());
     }
     navSection.addView(list, ui.fill());
     add(navSection);
@@ -3501,9 +4040,13 @@ public final class MainActivity extends Activity {
                 failed ? "critical" : "load-circle",
                 color(failed ? R.color.outflow : R.color.muted)));
         LinearLayout words = ui.column();
-        String table = item.getJSONObject("operation").getString("table");
-        words.addView(
-            ui.text(table.equals("accounts") ? "New account" : "New entry", 15, color(R.color.ink), 500));
+        JSONObject op = item.getJSONObject("operation");
+        String table = op.getString("table");
+        String opTitle =
+            "patch".equals(op.optString("action"))
+                ? "Account update"
+                : table.equals("accounts") ? "New account" : "New entry";
+        words.addView(ui.text(opTitle, 15, color(R.color.ink), 500));
         words.addView(
             ui.text(
                 failed
@@ -3520,6 +4063,26 @@ public final class MainActivity extends Activity {
                 400),
             ui.top(ui.wrap(), 2));
         line.addView(words, ui.start(ui.weight(1), 12));
+        if (failed && "patch".equals(op.optString("action"))) {
+          String opId = item.getString("id");
+          TextView discardBtn = ui.text("Discard", 12, color(R.color.outflow), 600);
+          discardBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+          discardBtn.setBackground(ui.round(color(R.color.fill), 999));
+          line.addView(
+              ui.press(
+                  discardBtn,
+                  0.95f,
+                  () -> {
+                    LedgerStore storeRef = app.store;
+                    if (storeRef == null) return;
+                    app.worker.execute(
+                        () -> {
+                          storeRef.discard(opId);
+                          runOnUiThread(this::load);
+                        });
+                  }),
+              ui.start(ui.wrap(), 8));
+        }
         queued.addView(line, ui.fill());
       }
       pendSection.addView(queued, ui.fill());
@@ -3530,16 +4093,7 @@ public final class MainActivity extends Activity {
     telegram.setPadding(dp(18), dp(18), dp(18), dp(18));
     LinearLayout tgTop = ui.row();
     tgTop.addView(ui.rowIconTile("send", color(R.color.brand)));
-    LinearLayout tgWords = ui.column();
-    tgWords.addView(ui.text("Telegram bot", 16, color(R.color.ink), 600));
-    tgWords.addView(
-        ui.text(
-            "Connect @LuyManagerBot to log spending from a chat message.",
-            13,
-            color(R.color.muted),
-            400),
-        ui.top(ui.wrap(), 2));
-    tgTop.addView(tgWords, ui.start(ui.weight(1), 12));
+    tgTop.addView(ui.text("Telegram bot", 16, color(R.color.ink), 600), ui.start(ui.weight(1), 12));
     telegram.addView(tgTop, ui.fill());
     telegram.addView(
         ui.button("Connect Telegram", null, "secondary", () -> openWeb("/settings")),
@@ -3551,7 +4105,7 @@ public final class MainActivity extends Activity {
         moreRow(
             "sign-out",
             "Sign out",
-            pending > 0 ? "Sync pending entries first" : "Your ledger stays private on this phone",
+            pending > 0 ? "Sync pending entries first" : null,
             true,
             this::signOut),
         ui.fill());
@@ -3693,6 +4247,8 @@ public final class MainActivity extends Activity {
                                   categories = new JSONArray();
                                   transactions = new JSONArray();
                                   budgets = new JSONArray();
+                                  shortcuts = new JSONArray();
+                                  accountHabits = new AccountHabits();
                                   ledger = new Ledger();
                                   WebActivity.clearWebData(getApplicationContext());
                                   loaded = false;

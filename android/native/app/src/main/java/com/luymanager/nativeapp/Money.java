@@ -82,4 +82,52 @@ final class Money {
     String n = f.format(BigDecimal.valueOf(magnitude, 2));
     return (minor < 0 ? "-" : "") + (currency.equals("USD") ? "$" + n : n + "៛");
   }
+
+  /**
+   * Mirrors `formatKeypadAmount` on the web: typing "5" shows "$5" instead of "$5.00",
+   * empty shows only the currency symbol, and "5." keeps the decimal point visible.
+   */
+  static String formatKeypad(String raw, String currency) {
+    currency(currency);
+    boolean usd = currency.equals("USD");
+    String symbol = usd ? "$" : "៛";
+    if (raw == null || raw.isEmpty()) return symbol;
+    int dot = raw.indexOf('.');
+    String whole = dot >= 0 ? raw.substring(0, dot) : raw;
+    String frac = dot >= 0 ? raw.substring(dot + 1) : null;
+    if (whole.isEmpty()) whole = "0";
+    StringBuilder grouped = new StringBuilder(whole.length() + whole.length() / 3);
+    int len = whole.length();
+    for (int i = 0; i < len; i++) {
+      if (i > 0 && (len - i) % 3 == 0) grouped.append(',');
+      grouped.append(whole.charAt(i));
+    }
+    String body = frac != null ? grouped + "." + frac : grouped.toString();
+    return usd ? symbol + body : body + symbol;
+  }
+
+  /**
+   * Mirrors `pastedAmount` on the web: rejects a mismatched currency and validates exact decimal
+   * text with up to two fractional places.
+   */
+  static String parsePasted(String input, String currency) {
+    currency(currency);
+    String text = input == null ? "" : input.trim();
+    boolean usd = currency.equals("USD");
+    if (usd ? text.matches("(?i).*(KHR|៛).*") : text.matches("(?i).*(USD|\\$).*")) {
+      throw new IllegalArgumentException(
+          "Choose a " + (usd ? "KHR" : "USD") + " account first.");
+    }
+    String raw =
+        (usd
+                ? text.replaceAll("(?i)^(?:USD\\s*|\\$\\s*)|\\s*USD$", "")
+                : text.replaceAll("(?i)^(?:KHR\\s*)|\\s*(?:KHR|៛)$", ""))
+            .trim();
+    if (!raw.matches("(?:\\d+|\\d{1,3}(?:,\\d{3})+)(?:\\.\\d{1,2})?")) {
+      throw new IllegalArgumentException("Paste a positive amount with up to two decimal places.");
+    }
+    String normalized = raw.replace(",", "").replaceFirst("^0+(?=\\d)", "");
+    parse(normalized);
+    return normalized;
+  }
 }

@@ -104,7 +104,12 @@ public class MainActivityTest {
   public void startupAndNavigationUseNativeViewsWithoutNetwork() throws Exception {
     assertEquals(2, activity.accounts.length());
     assertEquals(0, activity.transactions.length());
-    for (String label : new String[] {"Activity", "Add transaction", "Accounts", "More", "Budgets", "Home"}) click(label);
+    click("Activity");
+    click("Add transaction");
+    // Entry screen hides the bottom dock like web isFormRoute("/add"); back returns Home.
+    assertNull(button(activity.root, "Accounts"));
+    click("Home");
+    for (String label : new String[] {"Accounts", "More", "Budgets", "Home"}) click(label);
     assertFalse(containsWebView(activity.root));
   }
 
@@ -141,10 +146,101 @@ public class MainActivityTest {
   @Test
   public void keypadEntersAmountsWithAtMostTwoDecimals() throws Exception {
     click("Add transaction");
+    assertTrue(screenText(activity.root).contains("$"));
+    assertFalse(screenText(activity.root).contains("$0.00"));
+    click("Key 5");
+    assertTrue(screenText(activity.root).contains("$5\n"));
+    assertTrue(screenText(activity.root).contains("Save expense, $5\n"));
+    assertFalse(screenText(activity.root).contains("$5.00"));
+    click("Delete last digit");
     for (String key : new String[] {"1", "2", ".", "5", "0", "9"}) click("Key " + key);
     assertEquals("12.50", activity.amount.getText().toString());
     click("Delete last digit");
     assertEquals("12.5", activity.amount.getText().toString());
+  }
+
+  @Test
+  public void crossCurrencyTransferAutoConvertsWhenReceivedLeftBlank() throws Exception {
+    click("Add transaction");
+    click("Transfer");
+    activity.account.setSelection(0);
+    activity.destination.setSelection(1);
+    activity.amount.setText("10");
+    click("Save transfer");
+    assertEquals(1, app.store.pendingCount());
+    JSONArray rows = app.store.pending().get(0).getJSONObject("operation").getJSONArray("rows");
+    assertEquals(2, rows.length());
+    assertEquals(-1000L, rows.getJSONObject(0).getLong("amount"));
+    assertEquals(4100000L, rows.getJSONObject(1).getLong("amount"));
+  }
+
+  @Test
+  public void starringAccountQueuesPatchAndUpdatesLocalRows() throws Exception {
+    String khrId = activity.accounts.getJSONObject(1).getString("id");
+    activity.toggleMainAccount(khrId, true, null);
+    drain();
+    assertEquals(1, app.store.pendingCount());
+    // Snapshot cache itself must remain untouched; patch overlay reflects is_main in rows().
+    assertFalse(app.store.snapshot("accounts").getJSONObject(1).optBoolean("is_main", false));
+    JSONObject patched = app.store.rows("accounts").getJSONObject(1);
+    assertTrue(patched.getBoolean("is_main"));
+  }
+
+  @Test
+  public void starringAccountReRanksAddRailImmediately() throws Exception {
+    click("Add transaction");
+    String usdId = activity.accounts.getJSONObject(0).getString("id");
+    String khrId = activity.accounts.getJSONObject(1).getString("id");
+    assertEquals(usdId, activity.selectedId(activity.account));
+
+    // When the person has not explicitly picked an account, starring moves it to first and selects it.
+    activity.toggleMainAccount(khrId, true, activity.entryAccountsRefresh);
+    drain();
+    @SuppressWarnings("unchecked")
+    java.util.ArrayList<JSONObject> ranked =
+        (java.util.ArrayList<JSONObject>) activity.account.getTag();
+    assertEquals(khrId, ranked.get(0).getString("id"));
+    assertEquals(khrId, activity.selectedId(activity.account));
+
+    // Once the person picks USD explicitly, unstarring/re-ranking keeps USD selected.
+    activity.selectId(activity.account, usdId);
+    activity.accountChosen = true;
+    activity.toggleMainAccount(khrId, false, activity.entryAccountsRefresh);
+    drain();
+    assertEquals(usdId, activity.selectedId(activity.account));
+  }
+
+  @Test
+  public void changingTransferDestinationClearsReceivedAmount() throws Exception {
+    JSONObject extraKhr =
+        new JSONObject()
+            .put("id", UUID.randomUUID().toString())
+            .put("user_id", activity.owner())
+            .put("name", "Cash KHR")
+            .put("type", "cash")
+            .put("currency", "KHR")
+            .put("opening_balance", 0L)
+            .put("is_active", true);
+    activity.accounts.put(extraKhr);
+    click("Add transaction");
+    click("Transfer");
+    activity.account.setSelection(0);
+    activity.destination.setSelection(1);
+    activity.received.setText("41000");
+    assertEquals("41000", activity.received.getText().toString());
+
+    activity.destination.setSelection(2);
+    assertEquals("", activity.received.getText().toString());
+  }
+
+  @Test
+  public void draftDoesNotLockDefaultDestinationAcrossModeSwitches() throws Exception {
+    click("Add transaction");
+    click("Transfer");
+    assertFalse(activity.toChosen);
+    click("Expense");
+    click("Transfer");
+    assertFalse(activity.toChosen);
   }
 
   @Test

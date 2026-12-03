@@ -85,3 +85,17 @@ Matches the web app at this commit, tuned for the Samsung Galaxy S25 Ultra (abou
 - The web screens register a predictive back callback. Android 16 stops calling `onBackPressed` for apps targeting API 36, so the back gesture used to close the screen instead of going back a page.
 
 Checks: 49 native unit tests passed, release assembly passed, Android lint reported 0 errors. No physical device or emulator was attached, so layout on the S25 Ultra itself is not yet verified.
+
+## Version 0.7.0, 2026-12-03
+
+Brings the native Android app 1:1 with the web app at commit `a0dc622`, tuned for the Samsung Galaxy S25 Ultra (412dp wide, Android 15 and 16, API 36 target).
+
+- Add transaction matches the redesigned web screen: flat keypad and flat Save pill with spring press feedback and confirmation haptic, bare currency symbol when empty, live unpadded entry (`$5` instead of `$5.00`, `$5.` while typing decimals), `USD | KHR` switch and Clipboard paste in the top tools row, ranked account rail with starred main accounts (`is_main`) and pinned Search sheet, 5-tile category grid (top 4 plus More), Today/Yesterday/Date chooser, and Transfer More options with Swap and optional Amount received override.
+- Bottom navigation matches the web's 5-tab capsule (`Home`, `Activity`, `Accounts`, `Budgets`, `Insights`) plus the circular Add FAB, and hides on Add transaction so every entry control fits cleanly on one S25 Ultra screen.
+- Pinned `entry_shortcuts` sync alongside the ledger and merge ahead of learned habits in Add again.
+- Activity drops the duplicate Add button and repeated currency badges on rows, and counts collapsed transfers in the Entries total.
+- Removed explanatory UI function descriptions across Sign in, Home, Entry, and Settings.
+- `LedgerStore` upgrades to version 3 to trigger one full snapshot backfill for `entry_shortcuts` and `accounts.is_main` without losing local records or pending outbox writes.
+- `versionCode 11`, `versionName 0.7.0`.
+
+Checks: 61 native unit tests passed, release assembly passed, Android lint reported 0 errors. No physical device or emulator was attached, so layout on the S25 Ultra itself should still be verified after install.

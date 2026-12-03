@@ -378,8 +378,40 @@ class CloudClient {
     send(operation, new Validation());
   }
 
+  /** Non-fatal notice from the last sync (for example, a rejected star update). */
+  volatile String lastSyncNotice;
+
+  static final class RejectedPatchException extends Exception {
+    RejectedPatchException(String message) {
+      super(message);
+    }
+  }
+
   void send(JSONObject operation, Validation cache) throws Exception {
     String table = operation.getString("table");
+    if ("patch".equals(operation.optString("action"))) {
+      if (!table.equals("accounts"))
+        throw new RejectedPatchException("Main account change could not be saved.");
+      if (!operation.getString("user_id").equals(owner()))
+        throw new Exception("Queued entry belongs to another account");
+      String id = java.util.UUID.fromString(operation.getString("id")).toString();
+      JSONObject rawFields = operation.getJSONObject("fields");
+      if (!rawFields.has("is_main") || !(rawFields.get("is_main") instanceof Boolean))
+        throw new RejectedPatchException("Main account change could not be saved.");
+      JSONObject fields = new JSONObject().put("is_main", rawFields.getBoolean("is_main"));
+      Response r =
+          request(
+              "PATCH",
+              "/rest/v1/" + table + "?id=eq." + id + "&user_id=eq." + owner(),
+              fields,
+              true,
+              -1);
+      if (r.status >= 400 && r.status < 500)
+        throw new RejectedPatchException("Main account change was not saved (" + r.status + ").");
+      if (!r.ok())
+        throw new Exception("Update refused (" + r.status + "). Will retry on next sync.");
+      return;
+    }
     JSONArray rows = operation.getJSONArray("rows");
     if (!table.equals("transactions") && !table.equals("accounts") && !table.equals("budgets"))
       throw new Exception("Unsupported queued write");
@@ -469,6 +501,7 @@ class CloudClient {
 
   void sync(LedgerStore store) throws Exception {
     syncServerTime = 0;
+    lastSyncNotice = null;
     refresh();
     validatePrecision();
     ArrayList<String> acknowledged = new ArrayList<>();
@@ -477,6 +510,10 @@ class CloudClient {
       try {
         send(queued.getJSONObject("operation"), validation);
         acknowledged.add(queued.getString("id"));
+      } catch (RejectedPatchException e) {
+        // Drop permanently refused account star patches so they never block transaction uploads.
+        store.discard(queued.getString("id"));
+        lastSyncNotice = e.getMessage();
       } catch (Exception e) {
         if (!(e instanceof java.io.IOException) && !(e instanceof AuthException))
           store.failed(queued.getString("id"), e.getMessage());
@@ -490,9 +527,16 @@ class CloudClient {
     for (String table :
         new String[] {"accounts", "categories", "transactions", "budgets", "profiles"})
       data.put(table, full ? readAll(table) : readSince(table, since));
+    // `entry_shortcuts` hard-deletes without a `deleted_at` column, so always re-read the small
+    // table in full and replace it atomically when the download succeeds.
+    JSONArray shortcuts = readAll("entry_shortcuts");
 
-    if (full) store.commitSnapshot(data, acknowledged);
-    else store.mergeSnapshot(data, acknowledged);
+    if (full) {
+      data.put("entry_shortcuts", shortcuts);
+      store.commitSnapshot(data, acknowledged);
+    } else {
+      store.mergeSnapshot(data, acknowledged, new JSONObject().put("entry_shortcuts", shortcuts));
+    }
 
     // One minute of overlap keeps a transaction that committed with an earlier
     // now() than the response Date from falling between two syncs.
