@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AmountDisplay,
   AmountKeypad,
+  formatKeypadAmount,
   type KeypadKey,
   parseKeypadAmount,
   pressAmountKey,
@@ -262,7 +263,7 @@ export function TransferForm({
     ? "Saving..."
     : amount.minor === 0
       ? "Enter an amount"
-      : `Move ${formatMoney(amount)}`;
+      : `Move ${formatKeypadAmount(raw.replace(/\.$/, ""), sentCurrency)}`;
 
   const receiveHint = plan?.isCrossCurrency ? (
     <>
@@ -285,6 +286,7 @@ export function TransferForm({
       <fieldset disabled={pending} className="add-form-fieldset disabled:opacity-70">
         <AmountDisplay
           amount={amount}
+          raw={raw}
           blank={raw === ""}
           tone="neutral"
           label="Amount to transfer"
@@ -410,8 +412,7 @@ export function TransferForm({
                       htmlFor="received"
                       className="text-ink-muted mb-1.5 block text-sm font-medium"
                     >
-                      Amount received{" "}
-                      <span className="normal-case">(optional, if your bank gave a different rate)</span>
+                      Amount received
                     </label>
                     <input
                       id="received"
@@ -433,8 +434,7 @@ export function TransferForm({
                       onClick={useSuggestedCashAmount}
                       className="text-brand text-left text-xs font-medium underline"
                     >
-                      Round to {formatMoney(plan.cashStepSuggestion)}: the smallest note
-                      in circulation is 100៛
+                      Round to {formatMoney(plan.cashStepSuggestion)}
                     </button>
                   ) : null}
                 </CardBody>

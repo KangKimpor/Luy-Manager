@@ -185,7 +185,7 @@ describe("warnings", () => {
 
     await typeAmount(user, "50");
 
-    expect(screen.getByRole("button", { name: "Move $50.00" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move $50" })).not.toBeDisabled();
   });
 
   it("flags a received amount far from the current rate", async () => {
@@ -211,11 +211,11 @@ describe("saving", () => {
     await typeAmount(user, "100");
     await user.click(screen.getByRole("button", { name: "Date: Today" }));
     await user.click(screen.getByRole("button", { name: "Yesterday" }));
-    expect(screen.getByRole("button", { name: "Move $100.00" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move $100" })).toBeDisabled();
     const { act } = await import("@testing-library/react");
     await act(async () => finish({ ok: true, data: historical }));
     expect(container.querySelector(".amount-converted")).toHaveTextContent(/Wing receives ~ 400,000/);
-    await user.click(screen.getByRole("button", { name: "Move $100.00" }));
+    await user.click(screen.getByRole("button", { name: "Move $100" }));
     expect(createTransfer).toHaveBeenCalledWith(expect.objectContaining({ occurredAt: "2026-10-10T05:00:00.000Z" }));
   });
 
@@ -230,7 +230,7 @@ describe("saving", () => {
     render(<TransferForm accounts={[usd, khr]} rate={rate} />);
 
     await typeAmount(user, "100");
-    await user.click(screen.getByRole("button", { name: "Move $100.00" }));
+    await user.click(screen.getByRole("button", { name: "Move $100" }));
 
     expect(createTransfer).toHaveBeenCalledOnce();
     expect(createTransfer).toHaveBeenCalledWith(
@@ -250,7 +250,7 @@ describe("saving", () => {
     await typeAmount(user, "100");
     await user.click(screen.getByRole("button", { name: "More options" }));
     await user.type(screen.getByLabelText(/amount received/i), "400000");
-    await user.click(screen.getByRole("button", { name: "Move $100.00" }));
+    await user.click(screen.getByRole("button", { name: "Move $100" }));
 
     expect(createTransfer).toHaveBeenCalledWith(
       expect.objectContaining({ receivedAmount: "400000" }),
@@ -264,7 +264,7 @@ describe("saving", () => {
     render(<TransferForm accounts={[usd, khr]} rate={rate} />);
 
     await typeAmount(user, "100");
-    await user.click(screen.getByRole("button", { name: "Move $100.00" }));
+    await user.click(screen.getByRole("button", { name: "Move $100" }));
 
     expect(await screen.findByText("Wing is closed.")).toBeDefined();
   });
@@ -274,7 +274,7 @@ describe("saving", () => {
     render(<TransferForm accounts={[usd, khr]} rate={rate} />);
 
     await typeAmount(user, "100");
-    await user.click(screen.getByRole("button", { name: "Move $100.00" }));
+    await user.click(screen.getByRole("button", { name: "Move $100" }));
 
     // Queried by its text, not by role: the amount display is an <output>, which
     // also carries an implicit role of "status", so the role alone is ambiguous.
@@ -291,10 +291,10 @@ describe("saving", () => {
     const user = userEvent.setup();
     render(<TransferForm accounts={[usd, khr]} rate={rate} />);
     await typeAmount(user, "100");
-    await user.click(screen.getByRole("button", { name: "Move $100.00" }));
+    await user.click(screen.getByRole("button", { name: "Move $100" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Check Activity");
-    expect(screen.getByRole("button", { name: "Move $100.00" })).toBeEnabled();
-    expect(screen.getByLabelText("Amount to transfer")).toHaveTextContent("$100.00");
+    expect(screen.getByRole("button", { name: "Move $100" })).toBeEnabled();
+    expect(screen.getByLabelText("Amount to transfer")).toHaveTextContent(/^\$100$/);
   });
 
   it("does not call the action in read-only demo mode", async () => {
@@ -303,7 +303,7 @@ describe("saving", () => {
 
     await typeAmount(user, "100");
 
-    expect(screen.getByRole("button", { name: "Move $100.00" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move $100" })).toBeDisabled();
     expect(createTransfer).not.toHaveBeenCalled();
   });
 });

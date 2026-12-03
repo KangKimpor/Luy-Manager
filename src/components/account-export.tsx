@@ -47,10 +47,6 @@ export function AccountExport() {
         <h2 className="sec-title">Export</h2>
       </div>
       <div className="proto-card space-y-4">
-        <p className="caption">
-          Download all accounts and their transaction history, including closed accounts. USD and
-          KHR keep their original amounts.
-        </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <Button
             loading={busy === "mmbak"}

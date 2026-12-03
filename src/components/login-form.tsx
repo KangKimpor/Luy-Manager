@@ -175,10 +175,6 @@ export function LoginForm({
             {error}
           </p>
         ) : null}
-
-        <p className="text-ink-faint text-xs">
-          Secure sign-in. No password needed.
-        </p>
       </CardBody>
     </Card>
   );

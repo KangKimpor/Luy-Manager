@@ -88,7 +88,6 @@ export function CategoryBreakdown({
     <Card>
       <CardHeader>
         <CardTitle>Where it went</CardTitle>
-        <p className="mt-1 text-xs text-ink-faint">Spending by category</p>
       </CardHeader>
       <CardBody>{bars}</CardBody>
     </Card>

@@ -114,6 +114,21 @@ export function parseKeypadAmount(raw: string, currency: CurrencyCode): Money {
   }
 }
 
+/**
+ * Format the live keypad draft without inventing trailing decimals.
+ *
+ * Typing "5" shows "$5" instead of "$5.00", and typing "5." keeps the decimal
+ * point visible while the next digit is pressed.
+ */
+export function formatKeypadAmount(raw: string, currency: CurrencyCode): string {
+  const meta = CURRENCY_META[currency];
+  if (raw === "") return meta.symbol;
+  const [wholePart, decimalPart] = raw.split(".");
+  const grouped = (wholePart || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const body = decimalPart !== undefined ? `${grouped}.${decimalPart}` : grouped;
+  return meta.symbolLeading ? `${meta.symbol}${body}` : `${body}${meta.symbol}`;
+}
+
 /** Clipboard text must fit the keypad exactly, without rounding or currency conversion. */
 export function pastedAmount(input: string, currency: CurrencyCode): string {
   const otherCurrency = currency === "USD" ? /KHR|៛/i : /USD|\$/i;
@@ -135,6 +150,7 @@ const TONE_CLASS = {
 
 export function AmountDisplay({
   amount,
+  raw,
   tone = "neutral",
   label = "Amount entered",
   hint,
@@ -146,6 +162,8 @@ export function AmountDisplay({
   onAmountChange,
 }: {
   amount: Money;
+  /** Live keypad draft; when provided, displays exactly what was typed instead of padding trailing zeros. */
+  raw?: string;
   /**
    * Nothing typed yet. The figure shows only the currency symbol, so the screen
    * waits for a number instead of presenting "$0.00" as if it were one.
@@ -166,8 +184,8 @@ export function AmountDisplay({
 
   function paste(text: string) {
     try {
-      const raw = pastedAmount(text, amount.currency);
-      onAmountChange?.(raw);
+      const nextRaw = pastedAmount(text, amount.currency);
+      onAmountChange?.(nextRaw);
       setPasteError(null);
     } catch (error) {
       setPasteError(error instanceof Error ? error.message : "Could not read that amount.");
@@ -176,7 +194,11 @@ export function AmountDisplay({
 
   const activeError = (onAmountChange ? pasteError : null) ?? errorText;
 
-  const formatted = blank ? CURRENCY_META[amount.currency].symbol : formatMoney(amount);
+  const formatted = blank
+    ? CURRENCY_META[amount.currency].symbol
+    : raw !== undefined
+      ? formatKeypadAmount(raw, amount.currency)
+      : formatMoney(amount);
 
   return (
     <div className="amount-stage">
@@ -214,11 +236,11 @@ export function AmountDisplay({
         style={{ "--amount-chars": formatted.length } as CSSProperties}
         className={cn(
           "amount-display tabular text-center",
-          amount.minor === 0 ? "is-empty" : TONE_CLASS[tone],
+          blank || (raw === undefined && amount.minor === 0) ? "is-empty" : TONE_CLASS[tone],
           selected && "is-selected",
         )}
       >
-        <span key={`${amount.currency}:${amount.minor}`} className="amount-tick inline-block max-w-full">{formatted}</span>
+        <span key={`${amount.currency}:${formatted}`} className="amount-tick inline-block max-w-full">{formatted}</span>
       </output>
 
       <div className="amount-converted text-center">

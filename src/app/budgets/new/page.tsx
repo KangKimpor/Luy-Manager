@@ -10,13 +10,6 @@ export default async function NewBudgetPage() {
 
   return (
     <div className="space-y-4">
-      <header>
-
-        <p className="text-ink-muted text-sm">
-          A limit on one category, or one cap on everything.
-        </p>
-      </header>
-
       <BudgetForm
         categories={categories}
         defaultCurrency={profile?.baseCurrency ?? "USD"}

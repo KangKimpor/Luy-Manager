@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatKeypadAmount,
   parseKeypadAmount,
   pastedAmount,
   pressAmountKey,
@@ -125,5 +126,24 @@ describe("parseKeypadAmount", () => {
 
   it("carries the currency through", () => {
     expect(parseKeypadAmount("1", "KHR").currency).toBe("KHR");
+  });
+});
+
+describe("formatKeypadAmount", () => {
+  it("shows only what was typed without adding trailing zeros", () => {
+    expect(formatKeypadAmount("", "USD")).toBe("$");
+    expect(formatKeypadAmount("5", "USD")).toBe("$5");
+    expect(formatKeypadAmount("5000", "USD")).toBe("$5,000");
+    expect(formatKeypadAmount("5.", "USD")).toBe("$5.");
+    expect(formatKeypadAmount("5.5", "USD")).toBe("$5.5");
+    expect(formatKeypadAmount("5.50", "USD")).toBe("$5.50");
+    expect(formatKeypadAmount("0.", "USD")).toBe("$0.");
+  });
+
+  it("places the riel symbol after the digits and preserves typed decimals", () => {
+    expect(formatKeypadAmount("", "KHR")).toBe("៛");
+    expect(formatKeypadAmount("5000", "KHR")).toBe("5,000៛");
+    expect(formatKeypadAmount("5000.", "KHR")).toBe("5,000.៛");
+    expect(formatKeypadAmount("9993.55", "KHR")).toBe("9,993.55៛");
   });
 });

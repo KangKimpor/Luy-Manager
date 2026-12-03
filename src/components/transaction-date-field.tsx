@@ -69,7 +69,7 @@ export function TransactionDateField({ value, today, onChange, compact = false }
         {open ? (
           <div
             id={popoverId}
-            className="glass panel-enter rounded-card absolute top-full right-0 z-40 mt-2 w-64 space-y-2.5 p-3"
+            className="date-popover rounded-card absolute top-full right-0 z-40 mt-2 space-y-2.5 p-3"
           >
             <div className="grid grid-cols-2 gap-2">
               {([[today, "Today"], [yesterday, "Yesterday"]] as const).map(([dateOption, optionLabel]) => (
@@ -90,7 +90,7 @@ export function TransactionDateField({ value, today, onChange, compact = false }
                 </button>
               ))}
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor={id} className="text-ink-muted mb-1 block text-xs font-medium">
                 Date
               </label>
@@ -100,7 +100,7 @@ export function TransactionDateField({ value, today, onChange, compact = false }
                 required
                 value={value}
                 onChange={(event) => onChange(event.target.value)}
-                className="field-input text-sm"
+                className="field-input"
               />
             </div>
           </div>
@@ -124,7 +124,7 @@ export function TransactionDateField({ value, today, onChange, compact = false }
           ))}
         </div>
         <input id={id} type="date" required value={value} onChange={(event) => onChange(event.target.value)}
-          className="field-input min-w-0 flex-1 text-sm" />
+          className="field-input min-w-0 flex-1" />
       </div>
     </div>
   );

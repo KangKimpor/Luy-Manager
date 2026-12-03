@@ -142,7 +142,7 @@ describe("transaction save feedback", () => {
     expect(within(categoriesRow).getByRole("button", { name: "Food" })).toHaveAttribute("aria-pressed", "false");
     await user.click(screen.getByRole("button", { name: "USD" }));
     expect(screen.getByLabelText("Note")).toHaveValue("Lunch");
-    await user.click(screen.getByRole("button", { name: "Save expense, $6,000.00" }));
+    await user.click(screen.getByRole("button", { name: "Save expense, $6,000" }));
     expect(createTransaction.mock.lastCall?.[0]).toMatchObject({ currency: "USD", notes: "Lunch", categoryId: null });
   });
 
@@ -212,7 +212,7 @@ describe("transaction save feedback", () => {
     await user.click(screen.getByRole("button", { name: "5" }));
     await user.click(screen.getByRole("button", { name: "Paste amount" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Clipboard access is unavailable");
-    expect(screen.getByLabelText("Amount entered")).toHaveTextContent("$5.00");
+    expect(screen.getByLabelText("Amount entered")).toHaveTextContent("$5");
     fireEvent.paste(screen.getByLabelText("Amount entered"), { clipboardData: { getData: () => "25.50" } });
     expect(screen.getByLabelText("Amount entered")).toHaveTextContent("$25.50");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -225,12 +225,12 @@ describe("transaction save feedback", () => {
     await user.type(screen.getByLabelText("Note"), "Brown coffee");
     expect(screen.getByText("Suggested from your note. Choose another category or clear it.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "5" }));
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(createTransaction.mock.lastCall?.[0]).toMatchObject({ categoryId: "cat-drinks" });
     await user.click(within(screen.getByRole("group", { name: "Category" })).getByRole("button", { name: "Drinks" }));
     await user.clear(screen.getByLabelText("Note"));
     await user.type(screen.getByLabelText("Note"), "Rent");
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(createTransaction.mock.lastCall?.[0]).toMatchObject({ categoryId: null });
   });
 
@@ -240,7 +240,7 @@ describe("transaction save feedback", () => {
     await user.click(screen.getByRole("button", { name: "Shopping" }));
     await user.type(screen.getByLabelText("Note"), "Coffee");
     await user.click(screen.getByRole("button", { name: "5" }));
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(createTransaction.mock.lastCall?.[0]).toMatchObject({ categoryId: "cat-shopping" });
   });
 
@@ -254,7 +254,7 @@ describe("transaction save feedback", () => {
     await user.click(screen.getByRole("button", { name: "Yesterday" }));
     expect(screen.getByRole("button", { name: "Date: Yesterday" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "5" }));
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(createTransaction).toHaveBeenCalledWith(expect.objectContaining({ notes: "Dinner with family", occurredAt: "2026-10-10T05:00:00.000Z" }));
     expect(screen.getByLabelText("Note")).toHaveValue("");
     await user.click(screen.getByRole("button", { name: /^Date:/ }));
@@ -267,7 +267,7 @@ describe("transaction save feedback", () => {
     await user.type(screen.getByLabelText("Note"), "Keep me");
     await user.click(screen.getByRole("button", { name: "Date: Today" }));
     fireEvent.change(screen.getByLabelText("Date"), { target: { value: "" } });
-    expect(screen.getByRole("button", { name: "Save expense, $5.00" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save expense, $5" })).toBeDisabled();
     expect(screen.getByLabelText("Note")).toHaveValue("Keep me");
     expect(createTransaction).not.toHaveBeenCalled();
   });
@@ -305,7 +305,8 @@ describe("transaction save feedback", () => {
     const user = userEvent.setup();
     renderForm();
     await user.click(screen.getByRole("button", { name: "5" }));
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    expect(screen.getByLabelText("Amount entered")).toHaveTextContent(/^\$5$/);
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(screen.getByRole("status", { name: "Save confirmation" })).toHaveTextContent("Saved $5.00");
     // Cleared back to the bare symbol: no "$0.00" pretending to be an amount.
     expect(screen.getByLabelText("Amount entered")).toHaveTextContent(/^\$$/);
@@ -316,10 +317,10 @@ describe("transaction save feedback", () => {
     const user = userEvent.setup();
     renderForm();
     await user.click(screen.getByRole("button", { name: "5" }));
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Please try again.");
-    expect(screen.getByLabelText("Amount entered")).toHaveTextContent("$5.00");
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    expect(screen.getByLabelText("Amount entered")).toHaveTextContent(/^\$5$/);
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(createTransaction).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("status", { name: "Save confirmation" })).toHaveTextContent("Saved $5.00");
   });
@@ -329,10 +330,10 @@ describe("transaction save feedback", () => {
     const user = userEvent.setup();
     renderForm();
     await user.click(screen.getByRole("button", { name: "5" }));
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Check Activity");
-    expect(screen.getByRole("button", { name: "Save expense, $5.00" })).toBeEnabled();
-    expect(screen.getByLabelText("Amount entered")).toHaveTextContent("$5.00");
+    expect(screen.getByRole("button", { name: "Save expense, $5" })).toBeEnabled();
+    expect(screen.getByLabelText("Amount entered")).toHaveTextContent(/^\$5$/);
   });
 
   it("disables editing and duplicate submissions until the save finishes", async () => {
@@ -341,7 +342,7 @@ describe("transaction save feedback", () => {
     const user = userEvent.setup();
     renderForm();
     await user.click(screen.getByRole("button", { name: "5" }));
-    await user.click(screen.getByRole("button", { name: "Save expense, $5.00" }));
+    await user.click(screen.getByRole("button", { name: "Save expense, $5" }));
     expect(screen.getByRole("button", { name: "Saving..." })).toBeDisabled();
     expect(screen.getByRole("button", { name: "1" })).toBeDisabled();
     expect(createTransaction).toHaveBeenCalledTimes(1);

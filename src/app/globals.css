@@ -388,9 +388,9 @@
     text-rendering: optimizeLegibility;
   }
 
-  /* The picker sheet keeps its own gentler fade, defined with the sheet. */
+  /* The picker sheet and date popover keep their own gentler fades. */
   @media (prefers-reduced-motion: reduce) {
-    *:not(.picker-dialog-panel),
+    *:not(.picker-dialog-panel):not(.date-popover),
     *::before,
     *::after {
       animation-delay: 0ms !important;
@@ -2943,7 +2943,8 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .picker-dialog-panel {
+  .picker-dialog-panel,
+  .date-popover {
     background: var(--color-surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -2956,20 +2957,51 @@
 }
 
 @media (prefers-contrast: more) {
-  .picker-dialog-panel {
+  .picker-dialog-panel,
+  .date-popover {
     background: var(--color-surface);
     border: 1px solid var(--color-outline);
   }
 }
 
-/* Reduced motion keeps the information and drops the travel: the sheet fades instead of sliding. */
+/* Reduced motion keeps the information and drops the travel: surfaces fade instead of sliding. */
 @media (prefers-reduced-motion: reduce) {
-  .picker-dialog-panel {
+  .picker-dialog-panel,
+  .date-popover {
     animation: scrim-in 160ms ease backwards;
   }
 
   .picker-dialog[open]::backdrop {
     animation-duration: 160ms;
+  }
+}
+
+.date-popover {
+  width: min(16rem, calc(100vw - 2 * var(--gutter)));
+  overflow: hidden;
+  background: var(--material-sheet);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 0.5px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--shadow-float);
+  transform-origin: top right;
+  animation: date-popover-in 200ms var(--ease-spring) backwards;
+}
+
+@keyframes date-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .date-popover {
+    background: var(--color-surface);
   }
 }
 
@@ -2983,6 +3015,29 @@
   padding: 0 14px;
   font-size: 16px;
   line-height: 21px;
+}
+
+/*
+ * WebKit gives native date inputs an intrinsic width that overflows narrow
+ * popovers and grid cells unless appearance is stripped and width is bounded.
+ */
+.field-input[type="date"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 10px 14px;
+  line-height: 22px;
+  text-align: left;
+}
+
+.field-input[type="date"]::-webkit-date-and-time-value {
+  min-height: 22px;
+  margin: 0;
+  text-align: left;
 }
 
 .field-input::placeholder {

@@ -137,14 +137,9 @@ export function SplitEditor({
   return (
     <Card className="panel-enter">
       <CardBody className="space-y-3 pt-4">
-        <div>
-          <p className="text-ink-muted text-xs font-semibold tracking-wide uppercase">
-            Split across categories
-          </p>
-          <p className="text-ink-faint mt-0.5 text-xs">
-            One receipt, several categories. The parts always add up to the total.
-          </p>
-        </div>
+        <p className="text-ink-muted text-xs font-semibold tracking-wide uppercase">
+          Split across categories
+        </p>
 
         <ul className="space-y-3">
           {splits.map((split, index) => (

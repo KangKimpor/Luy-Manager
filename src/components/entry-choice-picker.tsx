@@ -441,12 +441,6 @@ export function HorizontalChoiceRow({
               />
             </div>
 
-            {onToggleMain && (mainIds?.length ?? 0) === 0 ? (
-              <p className="caption px-1">
-                Star the accounts you use most. They lead this list and are chosen first.
-              </p>
-            ) : null}
-
             {groups.length > 1 ? (
               <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Filter ${collection}`}>
                 {[null, ...groups].map((name) => (

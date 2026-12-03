@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import {
   AmountDisplay,
   AmountKeypad,
+  formatKeypadAmount,
   type KeypadKey,
   parseKeypadAmount,
   pressAmountKey,
@@ -29,7 +30,7 @@ import {
 } from "@/lib/domain/categories";
 import { amountToRawString } from "@/lib/domain/entry-habits";
 import type { AccountBalance, Category, Transaction, TransactionType } from "@/lib/domain/types";
-import { formatMoney, money } from "@/lib/money";
+import { money } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
 /**
@@ -278,6 +279,7 @@ export function EditTransactionForm({
         <fieldset disabled={pending !== null} className="add-form-fieldset disabled:opacity-70">
           <AmountDisplay
             amount={amount}
+            raw={raw}
             blank={raw === ""}
             label="Amount"
             selected={pristine && amount.minor > 0}
@@ -363,7 +365,7 @@ export function EditTransactionForm({
             {pending === "save"
               ? "Saving..."
               : amountChanged && amount.minor > 0
-                ? `Save ${formatMoney(amount)}`
+                ? `Save ${formatKeypadAmount(raw.replace(/\.$/, ""), currency)}`
                 : "Save changes"}
           </Button>
         </div>

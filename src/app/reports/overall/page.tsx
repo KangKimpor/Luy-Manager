@@ -115,9 +115,6 @@ export default async function ReportsOverallPage() {
             <MoneyAmount amount={netWorthNow} className="numeric-lg text-ink mt-0.5 block" />
           </div>
           <DeferredNetWorthTrend points={trend} currency={displayCurrency} />
-          <p className="caption">
-            Estimated from today&apos;s balances and recorded transactions.
-          </p>
         </div>
       </section>
 
@@ -216,10 +213,6 @@ export default async function ReportsOverallPage() {
                     </li>
                   ))}
                 </ul>
-
-                <p className="caption">
-                  Both totals converted to {displayCurrency}. Transfers excluded.
-                </p>
               </>
             )}
           </div>

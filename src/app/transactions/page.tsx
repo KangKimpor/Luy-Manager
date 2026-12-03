@@ -77,7 +77,6 @@ export default async function TransactionsPage({ searchParams }: {
     Object.entries(transferRoutesFor(transactions, lookup)).filter(([id]) => visibleIds.has(id)),
   );
   const hasFilters = Boolean(params.account || params.category || params.type || params.q);
-  const converted = filtered.some(transaction => transaction.type !== "transfer" && transaction.currency !== currency);
   const editable = !isDemoMode();
   const historyProps = { accounts: lookup, categories: categoryMap, merchants, editable };
 
@@ -150,9 +149,6 @@ export default async function TransactionsPage({ searchParams }: {
           </dd>
         </div>
       </dl>
-      {converted ? (
-        <p className="caption px-1 text-xs">Totals converted to {currency}. Transfers left out.</p>
-      ) : null}
 
       {view === "calendar" ? (
         <ActivityCalendar period={period} days={days} currency={currency} startsOn={weekStart(settings?.weekStartsOn)} params={params} />
@@ -197,7 +193,6 @@ export default async function TransactionsPage({ searchParams }: {
           </Link>
           {params.deleted ? (
             <>
-              <p className="text-xs text-ink-faint">Up to 50 recently deleted entries for this month. Restore a transfer to bring back both legs.</p>
               <TransactionHistory {...historyProps} days={activityDays(filteredDeleted, currency, rate)} transactions={deleted} deleted />
               {filteredDeleted.length === 0 ? <p className="text-sm text-ink-muted">No matching deleted entries.</p> : null}
             </>

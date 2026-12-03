@@ -24,11 +24,6 @@ export default async function NewAccountPage() {
 
   return (
     <div className="space-y-4">
-      {/* Title comes from the app bar; this is the part it cannot say. */}
-      <p className="text-ink-muted text-body-md">
-        Most banks here hold separate USD and KHR accounts. Add one for each.
-      </p>
-
       <AccountForm />
     </div>
   );

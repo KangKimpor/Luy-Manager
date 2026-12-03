@@ -37,11 +37,11 @@ test("the first key replaces the prefilled amount, like retyping a selection", a
   const user = userEvent.setup();
   renderEdit();
   await user.click(key("6"));
-  expect(screen.getByLabelText("Amount")).toHaveTextContent("$6.00");
+  expect(screen.getByLabelText("Amount")).toHaveTextContent(/^\$6$/);
   expect(screen.getByText(/^Was/)).toHaveTextContent("Was $5.00");
   await user.click(key("5"));
-  expect(screen.getByLabelText("Amount")).toHaveTextContent("$65.00");
-  await user.click(key("Save $65.00"));
+  expect(screen.getByLabelText("Amount")).toHaveTextContent(/^\$65$/);
+  await user.click(key("Save $65"));
   expect(updateTransaction).toHaveBeenCalledWith(expect.objectContaining({ amount: "65", currency: "USD" }));
 });
 

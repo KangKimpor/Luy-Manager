@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import {
   AmountDisplay,
   AmountKeypad,
+  formatKeypadAmount,
   type KeypadKey,
   parseKeypadAmount,
   pressAmountKey,
@@ -37,7 +38,6 @@ import {
   type CurrencyCode,
   DEFAULT_RATE,
   type ExchangeRate,
-  formatMoney,
   type Money,
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -294,7 +294,7 @@ export function QuickAddForm({
     ? "Saving..."
     : amount.minor === 0
       ? "Enter an amount"
-      : `Save ${type === "expense" ? "expense" : type}, ${formatMoney(amount)}`;
+      : `Save ${type === "expense" ? "expense" : type}, ${formatKeypadAmount(raw.replace(/\.$/, ""), currency)}`;
 
   const statusNode = saved ? (
     <span role="status" aria-label="Save confirmation" className="text-inflow font-medium">
@@ -311,6 +311,7 @@ export function QuickAddForm({
       <fieldset disabled={pending} className="add-form-fieldset disabled:opacity-70">
         <AmountDisplay
           amount={amount}
+          raw={raw}
           blank={raw === ""}
           onAmountChange={pending ? undefined : (next) => { setRaw(next); setSaved(null); setError(null); }}
           tone={type === "expense" ? "outflow" : "inflow"}

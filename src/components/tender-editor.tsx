@@ -105,14 +105,9 @@ export function TenderEditor({
   return (
     <Card className="panel-enter">
       <CardBody className="space-y-3 pt-4">
-        <div>
-          <p className="text-ink-muted text-xs font-semibold tracking-wide uppercase">
-            Paid with
-          </p>
-          <p className="text-ink-faint mt-0.5 text-xs">
-            Two currencies for one purchase: $3 and 2,400៛ for a $3.60 bill.
-          </p>
-        </div>
+        <p className="text-ink-muted text-xs font-semibold tracking-wide uppercase">
+          Paid with
+        </p>
 
         <ul className="space-y-2">
           {tenders.map((tender) => (
@@ -184,14 +179,6 @@ export function TenderEditor({
             <span className="text-ink-faint text-sm">-</span>
           )}
         </div>
-
-        {total && total.minor > 0 ? (
-          <p className="text-ink-faint text-xs">
-            Recorded as one purchase of{" "}
-            <MoneyAmount amount={total} /> against the account, with the
-            denominations kept alongside it.
-          </p>
-        ) : null}
 
         {/* Guards against a tender list that parses to nothing usable. */}
         {!total && parseTenders(tenders).length > 0 ? (

@@ -117,10 +117,6 @@ export default async function SettingsPage() {
             <AppearanceControl current={appearance} />
           </div>
         </div>
-        <p className="settings-group-footer">
-          Totals convert to your chosen currency. Accounts and transactions keep their original
-          currency.
-        </p>
       </section>
 
       <section className="sec-wrap" aria-label="Exchange rate">
@@ -156,9 +152,6 @@ export default async function SettingsPage() {
           {snapshot.freshness === "stale" ? (
             <span className="text-outflow"> · the daily sync may have stalled</span>
           ) : null}
-          {!demo
-            ? " Transactions you have already recorded keep the rate they were saved with."
-            : null}
         </p>
       </section>
 
@@ -184,36 +177,25 @@ export default async function SettingsPage() {
             </span>
           </div>
 
-          <div className="settings-row no-icon flex-col items-stretch gap-3 py-3.5">
-            <div>
-              <p className="text-ink text-sm font-semibold">Your money, in a message.</p>
-              <p className="caption mt-0.5">
-                Connect @LuyManagerBot and keep your ledger up to date from Telegram.
-              </p>
-            </div>
-
-            {!telegram.available ? (
-              <p className="caption">
-                Connect your Telegram bot in this deployment to log money from a chat.
-              </p>
-            ) : telegram.connected ? (
-              <div className="space-y-2.5">
-                <p className="text-inflow flex items-center gap-1.5 text-sm font-semibold">
-                  <Check size={16} aria-hidden="true" />
-                  Connected
-                </p>
-                <a
-                  href={`https://t.me/${botUsername()}`}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className={buttonVariants({ size: "full" })}
-                >
-                  <Send size={16} aria-hidden="true" />
-                  Open Telegram
-                </a>
-              </div>
-            ) : telegram.url ? (
-              <div className="space-y-2">
+          {telegram.available ? (
+            <div className="settings-row no-icon flex-col items-stretch gap-3 py-3.5">
+              {telegram.connected ? (
+                <div className="space-y-2.5">
+                  <p className="text-inflow flex items-center gap-1.5 text-sm font-semibold">
+                    <Check size={16} aria-hidden="true" />
+                    Connected
+                  </p>
+                  <a
+                    href={`https://t.me/${botUsername()}`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className={buttonVariants({ size: "full" })}
+                  >
+                    <Send size={16} aria-hidden="true" />
+                    Open Telegram
+                  </a>
+                </div>
+              ) : telegram.url ? (
                 <a
                   href={telegram.url}
                   target="_blank"
@@ -223,20 +205,14 @@ export default async function SettingsPage() {
                   <Send size={16} aria-hidden="true" />
                   Connect Telegram
                 </a>
-                <p className="caption">
-                  The link is valid for 15 minutes. Reload this page for a fresh one.
-                </p>
-              </div>
-            ) : (
-              <p className="caption">Sign in to connect Telegram to your account.</p>
-            )}
+              ) : (
+                <p className="caption">Sign in to connect Telegram.</p>
+              )}
 
-            {telegram.available ? <TelegramStatusCheck /> : null}
-          </div>
+              <TelegramStatusCheck />
+            </div>
+          ) : null}
         </div>
-        <p className="settings-group-footer">
-          Try sending -$5 coffee, +$500 salary, Transfer $20 ABA to Cash, or /budget.
-        </p>
       </section>
 
       {user ? (

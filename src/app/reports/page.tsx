@@ -95,8 +95,6 @@ export default async function ReportsPage({
         })}
       </nav>
 
-      <p className="caption px-1">Converted to {currency}. Transfers excluded.</p>
-
       {totals.length === 0 ? (
         <div className="proto-card py-10 text-center text-sm text-ink-muted">
           No {type} for {period.label}.

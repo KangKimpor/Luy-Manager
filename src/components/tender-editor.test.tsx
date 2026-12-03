@@ -105,27 +105,12 @@ describe("TenderEditor", () => {
       />,
     );
 
-    // Appears twice by design: once as the total, once in the explanation beneath.
-    expect(screen.getAllByText("$7.88").length).toBeGreaterThan(0);
+    expect(screen.getByText("$7.88")).toBeInTheDocument();
 
     // There is no input for the total: it is a consequence of the tenders, not a
     // field that could disagree with them.
     const inputs = screen.getAllByRole("textbox");
     expect(inputs).toHaveLength(twoTenders.length);
-  });
-
-  it("explains that it is recorded as one purchase", () => {
-    render(
-      <TenderEditor
-        tenders={twoTenders}
-        targetCurrency="USD"
-        rate={rate}
-        onChange={vi.fn()}
-      />,
-    );
-
-    // Two transactions would double-count the purchase in category totals.
-    expect(screen.getByText(/Recorded as one purchase/i)).toBeInTheDocument();
   });
 
   it("reports a change when an amount is edited", async () => {

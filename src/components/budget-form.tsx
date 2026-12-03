@@ -160,12 +160,8 @@ export function BudgetForm({
               type="date"
               value={startsOn}
               onChange={(event) => setStartsOn(event.target.value)}
-              className="field-input text-sm"
+              className="field-input"
             />
-            <p className="text-ink-faint mt-1.5 text-xs">
-              The period repeats from this day. A monthly budget starting on the 15th
-              runs the 15th to the 14th.
-            </p>
           </div>
 
           <div>

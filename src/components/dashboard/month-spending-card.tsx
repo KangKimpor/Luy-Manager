@@ -48,10 +48,6 @@ export function MonthSpendingCard({
           </div>
         </div>
 
-        <p className="caption month-note">
-          Converted to {cashFlow.expense.currency}. Transfers left out.
-        </p>
-
         <DailySpendingChart breakdown={breakdown} periodLabel={period.label} />
       </div>
     </section>

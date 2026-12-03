@@ -15,14 +15,15 @@ vi.mock("@/lib/telegram/env", () => ({ botUsername: () => null, isTelegramConfig
 vi.mock("@/components/currency-toggle", () => ({ CurrencyToggle: () => <span>USD / KHR</span> }));
 import SettingsPage from "./page";
 
-test("renders appearance switch, telegram promo and exchange rate without loading rate history", async () => {
+test("renders appearance switch, telegram status and exchange rate without loading rate history", async () => {
   render(await SettingsPage());
   expect(screen.getByText("Exchange rate")).toBeInTheDocument();
   expect(screen.getByText("Appearance")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "false");
   expect(screen.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "false");
   expect(screen.getByRole("button", { name: "System" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText("Your money, in a message.")).toBeInTheDocument();
+  expect(screen.getByText("Telegram bot")).toBeInTheDocument();
+  expect(screen.getByText("Not configured")).toBeInTheDocument();
   expect(screen.queryByText("Recent exchange rates")).not.toBeInTheDocument();
   expect(history).not.toHaveBeenCalled();
 });

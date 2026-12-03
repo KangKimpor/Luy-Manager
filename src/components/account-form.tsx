@@ -207,13 +207,6 @@ export function AccountForm({ account }: { account?: Account }) {
               </div>
               <CurrencyBadge currency={currency} />
             </div>
-            {editing ? (
-              <p className="text-ink-faint mt-1.5 text-xs">
-                An account&apos;s currency cannot change: every transaction on it is
-                recorded in {currency}. Create a separate account for the other
-                currency, which is how the banks do it too.
-              </p>
-            ) : null}
           </fieldset>
 
           <div>
@@ -232,11 +225,6 @@ export function AccountForm({ account }: { account?: Account }) {
               placeholder={currency === "KHR" ? "0" : "0.00"}
               className="field-input tabular text-sm"
             />
-            <p className="text-ink-faint mt-1.5 text-xs">
-              {type === "credit_card"
-                ? "Enter what you owe as a negative number, e.g. -485."
-                : "Blank means the account starts empty."}
-            </p>
           </div>
 
           <label className="flex items-center gap-2.5 text-sm">
