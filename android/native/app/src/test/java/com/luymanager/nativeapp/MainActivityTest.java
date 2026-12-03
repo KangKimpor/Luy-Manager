@@ -113,6 +113,29 @@ public class MainActivityTest {
     assertFalse(containsWebView(activity.root));
   }
 
+  /**
+   * 0.7.0 shipped an app bar whose flexible spacer was a bare View with WRAP_CONTENT height.
+   * A bare View fills an AT_MOST height, so the top row took the whole window and the S25
+   * Ultra showed only the logo and Settings button. Every top-level screen must leave room for
+   * its content.
+   */
+  @Test
+  public void appBarLeavesRoomForContentOnEveryRootScreen() throws Exception {
+    for (int target : new int[] {0, 1, 3, 5, 4, 2}) {
+      activity.go(target);
+      drain();
+      View decor = activity.getWindow().getDecorView();
+      decor.measure(
+          View.MeasureSpec.makeMeasureSpec(1440, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(3120, View.MeasureSpec.EXACTLY));
+      decor.layout(0, 0, 1440, 3120);
+      View chrome = activity.root.getChildAt(0);
+      View scroll = activity.root.getChildAt(1);
+      assertTrue("tab " + target + " header height " + chrome.getHeight(), chrome.getHeight() < 1200);
+      assertTrue("tab " + target + " content height " + scroll.getHeight(), scroll.getHeight() > 1200);
+    }
+  }
+
   boolean containsWebView(View v) {
     if (v instanceof android.webkit.WebView) return true;
     if (v instanceof ViewGroup) {

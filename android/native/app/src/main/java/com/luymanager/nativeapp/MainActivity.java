@@ -580,7 +580,7 @@ public final class MainActivity extends Activity {
       return header;
     }
 
-    topRow.addView(new View(this), ui.weight(1));
+    topRow.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1));
     if (tab != 4) {
       LinearLayout settings =
           ui.tile(
@@ -1365,7 +1365,7 @@ public final class MainActivity extends Activity {
     LinearLayout head = ui.row();
     head.setPadding(dp(2), 0, dp(2), dp(8));
     head.addView(monthStepper(true));
-    head.addView(new View(this), ui.weight(1));
+    head.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1));
     head.addView(
         ui.text("Day " + elapsedDays + " of " + totalDays, 12, color(R.color.muted), 400));
     section.addView(head, ui.fill());
@@ -1850,7 +1850,7 @@ public final class MainActivity extends Activity {
   void activity() throws Exception {
     LinearLayout topBar = ui.row();
     topBar.addView(monthStepper(true));
-    topBar.addView(new View(this), ui.weight(1));
+    topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1));
     topBar.addView(currencyToggle());
     add(topBar);
 
@@ -2181,7 +2181,7 @@ public final class MainActivity extends Activity {
   void accounts() throws Exception {
     LinearLayout top = ui.row();
     top.addView(currencyToggle());
-    top.addView(new View(this), ui.weight(1));
+    top.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1));
     LinearLayout addAcc =
         ui.button(
             "Add an account",
@@ -2223,7 +2223,7 @@ public final class MainActivity extends Activity {
       head.addView(
           ui.text(title, 17, color(R.color.ink), 600), ui.start(ui.wrap(), 8));
       head.addView(ui.badge(ccy), ui.start(ui.wrap(), 6));
-      head.addView(new View(this), ui.weight(1));
+      head.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1));
       head.addView(ui.money(Money.display(subtotal, ccy), 16, color(R.color.ink), 600));
       section.addView(head, ui.fill());
 
@@ -4127,7 +4127,7 @@ public final class MainActivity extends Activity {
   void budgetList() throws Exception {
     LinearLayout topBar = ui.row();
     topBar.addView(monthStepper(true));
-    topBar.addView(new View(this), ui.weight(1));
+    topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1));
     topBar.addView(currencyToggle());
     add(topBar);
 

@@ -99,3 +99,15 @@ Brings the native Android app 1:1 with the web app at commit `a0dc622`, tuned fo
 - `versionCode 11`, `versionName 0.7.0`.
 
 Checks: 61 native unit tests passed, release assembly passed, Android lint reported 0 errors. No physical device or emulator was attached, so layout on the S25 Ultra itself should still be verified after install.
+
+## Version 0.7.1, 2026-12-03
+
+Fixes 0.7.0 opening to an almost blank screen on the S25 Ultra, with only the logo and the Settings button in the middle.
+
+- The app bar's flexible spacer was a bare `View` with `WRAP_CONTENT` height. A bare View fills an `AT_MOST` height, so the top row took the whole window and pushed the title, status, content and bottom navigation to zero height. All six weight spacers now have zero height.
+- New test `appBarLeavesRoomForContentOnEveryRootScreen` lays out every top-level screen at S25 Ultra size and fails on the 0.7.0 code.
+- `versionCode 12`, `versionName 0.7.1`.
+
+Robolectric needs a 64-bit JDK. On this workstation `~/.bubblewrap/jdk/jdk-17.0.11+9` is 32-bit and every activity test fails with "native runtime is not supported on Windows 11 (x86)"; use `~/.bubblewrap/jdk/windows-x64/jdk-17.0.20.1+1` as `JAVA_HOME`.
+
+Checks: 62 native unit tests passed, release assembly passed, Android lint reported 0 errors. The signed release APK was installed on an Android emulator and opened to the sign-in screen with no crash. Signed-in screens were verified by the layout test, not on the phone.
