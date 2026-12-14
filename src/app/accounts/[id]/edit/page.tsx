@@ -7,10 +7,8 @@ import { getAccount } from "@/lib/data/accounts";
 export default async function EditAccountPage(props: {
   params: Promise<{ id: string }>;
 }) {
-  await requireUser();
-
-  // params is a promise in this version of Next.js.
-  const { id } = await props.params;
+  // params is a promise in this version of Next.js; resolve it alongside auth.
+  const [, { id }] = await Promise.all([requireUser(), props.params]);
   const account = await getAccount(id);
 
   // Row Level Security means someone else's account reads as missing, which is the

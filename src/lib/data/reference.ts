@@ -24,8 +24,13 @@ import {
 import { mapRows, toCategory, toMerchant, toProfile, toSettings } from "./mappers";
 
 export async function merchantLookup(ids: readonly string[]): Promise<Record<string, Merchant>> {
-  const unique = [...new Set(ids)];
+  const unique = [...new Set(ids)].sort();
   if (!unique.length) return {};
+  return merchantLookupCached(unique.join(","));
+}
+
+const merchantLookupCached = cache(async (sortedIdsKey: string): Promise<Record<string, Merchant>> => {
+  const unique = sortedIdsKey.split(",");
   const context = await dataContext();
   if (!context) return {};
   // Bound each URL and response below PostgREST's row cap.
@@ -38,7 +43,7 @@ export async function merchantLookup(ids: readonly string[]): Promise<Record<str
     return mapRows(asRows(data), toMerchant, "merchants");
   }));
   return Object.fromEntries(groups.flat().map(merchant => [merchant.id, merchant]));
-}
+});
 
 export const listCategories = cache(async (): Promise<Category[]> => {
   const context = await dataContext();

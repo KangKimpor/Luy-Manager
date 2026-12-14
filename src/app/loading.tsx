@@ -28,6 +28,21 @@ export default function Loading() {
             <div className="bg-on-hero/15 h-6 w-44 animate-pulse rounded" />
           </section>
 
+          <section className="sec-wrap order-2 lg:order-none">
+            <div className="sec-head">
+              <div className="skeleton h-5 w-24 rounded" />
+            </div>
+            <div className="flex gap-2.5 overflow-hidden">
+              {[128, 142, 136].map((width, index) => (
+                <div
+                  key={index}
+                  className="skeleton h-[54px] shrink-0 rounded-2xl"
+                  style={{ width }}
+                />
+              ))}
+            </div>
+          </section>
+
           <section className="sec-wrap order-4 lg:order-none">
             <div className="sec-head">
               <div className="skeleton h-5 w-20 rounded" />
@@ -79,6 +94,24 @@ export default function Loading() {
                   <div className="flex justify-between">
                     <div className="skeleton h-4 w-28 rounded" />
                     <div className="skeleton h-4 w-20 rounded" />
+                  </div>
+                  <div className="skeleton rounded-pill h-1.5 w-full" />
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="sec-wrap order-6 lg:order-none">
+            <div className="sec-head">
+              <div className="skeleton h-5 w-28 rounded" />
+              <div className="skeleton h-4 w-24 rounded" />
+            </div>
+            <div className="proto-card space-y-4">
+              {[0, 1, 2, 3].map((index) => (
+                <div key={index} className="space-y-2">
+                  <div className="flex justify-between">
+                    <div className="skeleton h-4 w-32 rounded" />
+                    <div className="skeleton h-4 w-16 rounded" />
                   </div>
                   <div className="skeleton rounded-pill h-1.5 w-full" />
                 </div>

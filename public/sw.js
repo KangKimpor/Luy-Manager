@@ -1,9 +1,11 @@
-/* Only versioned application assets are cached. Ledger, auth, API and RSC
- * responses always use the network, including when the app is installed. */
+/* Only versioned application assets and public app icons are cached. Ledger,
+ * auth, API and RSC responses always use the network, including when the app
+ * is installed. */
 const CACHE_PREFIX = "luy-";
 const ASSET_CACHE = "luy-v2-assets";
 const ICON_CACHE = "luy-v1-icons";
-const MAX_ASSETS = 48;
+const MAX_ASSETS = 96;
+const MAX_ICONS = 64;
 
 const OFFLINE_PAGE = `<!doctype html>
 <html lang="en">
@@ -12,7 +14,10 @@ const OFFLINE_PAGE = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Offline | Luy Manager</title>
   <style>
-    :root { color-scheme: light; --surface: #f4f7f5; --ink: #142c32; --brand: #087f78; --on-brand: #fff; }
+    :root { color-scheme: light dark; --surface: #f4f7f5; --ink: #142c32; --brand: #087f78; --on-brand: #fff; }
+    @media (prefers-color-scheme: dark) {
+      :root { --surface: #0f1213; --ink: #f2f5f4; }
+    }
     * { box-sizing: border-box; }
     body {
       margin: 0; min-height: 100vh; min-height: 100dvh; display: grid;
@@ -45,15 +50,30 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
+  const enablePreload = self.registration?.navigationPreload
+    ? self.registration.navigationPreload.enable().catch(() => undefined)
+    : Promise.resolve();
+
   event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys
-        .filter((key) => key.startsWith(CACHE_PREFIX) && key !== ASSET_CACHE && key !== ICON_CACHE)
-        .map((key) => caches.delete(key))))
-      .catch(() => undefined)
-      .then(() => self.clients.claim()),
+    Promise.all([
+      caches.keys()
+        .then((keys) => Promise.all(keys
+          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== ASSET_CACHE && key !== ICON_CACHE)
+          .map((key) => caches.delete(key))))
+        .catch(() => undefined),
+      enablePreload,
+    ]).then(() => self.clients.claim()),
   );
 });
+
+async function putCapped(cache, request, response, maxEntries) {
+  await cache.put(request, response);
+  const keys = await cache.keys();
+  const excess = Math.max(0, keys.length - maxEntries);
+  if (excess > 0) {
+    await Promise.all(keys.slice(0, excess).map((key) => cache.delete(key)));
+  }
+}
 
 async function cachedAsset(request, event) {
   let cache;
@@ -71,11 +91,7 @@ async function cachedAsset(request, event) {
     const copy = response.clone();
     // Keep cache writes alive through worker suspension, and cap storage across
     // releases because old build hashes otherwise accumulate on installed PWAs.
-    event.waitUntil(cache.put(request, copy).then(async () => {
-      const keys = await cache.keys();
-      await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_ASSETS))
-        .map((key) => cache.delete(key)));
-    }).catch(() => undefined));
+    event.waitUntil(putCapped(cache, request, copy, MAX_ASSETS).catch(() => undefined));
   }
   return response;
 }
@@ -92,14 +108,25 @@ async function cachedIcon(request, event) {
     // Same Safari storage refusal as above. Fall through to the network.
   }
   const refreshed = fetch(request).then((response) => {
-    if (cache && response.ok && !response.redirected) {
-      event.waitUntil(cache.put(request, response.clone()).catch(() => undefined));
+    const contentType = response.headers.get("Content-Type") ?? "";
+    if (cache && response.ok && !response.redirected && !contentType.includes("text/html")) {
+      event.waitUntil(putCapped(cache, request, response.clone(), MAX_ICONS).catch(() => undefined));
     }
     return response;
   });
   if (!cached) return refreshed;
   event.waitUntil(refreshed.catch(() => undefined));
   return cached;
+}
+
+function offlineResponse() {
+  return new Response(OFFLINE_PAGE, {
+    status: 503,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
 }
 
 self.addEventListener("fetch", (event) => {
@@ -113,7 +140,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/icons/") || url.pathname === "/icon.svg") {
+  if (
+    url.pathname.startsWith("/icons/") ||
+    url.pathname === "/icon.svg" ||
+    url.pathname === "/favicon.ico"
+  ) {
     event.respondWith(cachedIcon(request, event));
     return;
   }
@@ -121,12 +152,12 @@ self.addEventListener("fetch", (event) => {
   // Pass auth and API requests directly through, including their navigations.
   if (/^\/(auth|login|api)(\/|$)/.test(url.pathname)) return;
   if (request.mode === "navigate") {
-    event.respondWith(fetch(request).catch(() => new Response(OFFLINE_PAGE, {
-      status: 503,
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-      },
-    })));
+    // Navigation Preload starts the SSR request in parallel with worker boot
+    // instead of serialising them on cold PWA launches.
+    event.respondWith(
+      Promise.resolve(event.preloadResponse)
+        .then((preloaded) => preloaded || fetch(request))
+        .catch(offlineResponse),
+    );
   }
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { Plus, X } from "@/components/app-icon";
 
 import { CurrencyBadge, MoneyAmount } from "@/components/money-amount";
@@ -84,7 +85,11 @@ export function TenderEditor({
   rate: ExchangeRate;
   onChange: (next: TenderDraft[]) => void;
 }) {
-  const total = tenderTotal(tenders, targetCurrency, rate);
+  const total = useMemo(
+    () => tenderTotal(tenders, targetCurrency, rate),
+    [tenders, targetCurrency, rate],
+  );
+  const hasFilledTenders = useMemo(() => parseTenders(tenders).length > 0, [tenders]);
 
   function update(id: string, patch: Partial<TenderDraft>) {
     onChange(tenders.map((tender) => (tender.id === id ? { ...tender, ...patch } : tender)));
@@ -181,7 +186,7 @@ export function TenderEditor({
         </div>
 
         {/* Guards against a tender list that parses to nothing usable. */}
-        {!total && parseTenders(tenders).length > 0 ? (
+        {!total && hasFilledTenders ? (
           <p role="alert" className="text-outflow text-xs">
             Every tender needs an amount above zero.
           </p>

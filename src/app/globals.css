@@ -201,7 +201,7 @@
   --glass-highlight:
     inset 0 1px 0 rgb(255 255 255 / 0.6),
     inset 0 -1px 0 rgb(0 0 0 / 0.04);
-  --glass-blur: saturate(190%) blur(24px);
+  --glass-blur: saturate(180%) blur(16px);
   --scrim: rgb(0 0 0 / 0.32);
 
   --gutter: 16px;
@@ -366,6 +366,9 @@
     --dur-fade: 0ms;
     --dur-release: 0ms;
     --dur-chart: 0ms;
+    --motion-quick: 0ms;
+    --motion-enter: 0ms;
+    --motion-panel: 0ms;
   }
 }
 
@@ -374,6 +377,8 @@
     background-color: var(--color-surface-muted);
     color: var(--color-ink);
     -webkit-text-size-adjust: 100%;
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: contain;
     scroll-padding-top: calc(var(--spacing-appbar) + env(safe-area-inset-top, 0px) + 1rem);
   }
 
@@ -422,6 +427,13 @@
   :focus-visible {
     outline: 2px solid var(--color-brand);
     outline-offset: 2px;
+  }
+
+  button,
+  a,
+  summary,
+  [role="button"] {
+    touch-action: manipulation;
   }
 
   button:not(:disabled),
@@ -531,16 +543,20 @@
   z-index: 19;
   pointer-events: none;
   opacity: 0;
-  transition: opacity var(--dur-fade) ease;
+  /* Hide the backdrop-filter layer completely while unscrolled so it costs nothing at rest. */
+  visibility: hidden;
+  transition: opacity var(--dur-fade) ease, visibility 0s linear var(--dur-fade);
   background: color-mix(in srgb, var(--color-surface-muted) 85%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   mask-image: linear-gradient(to bottom, rgb(0 0 0 / 1) 0%, rgb(0 0 0 / 0) 100%);
   -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 1) 0%, rgb(0 0 0 / 0) 100%);
 }
 
 .scroll-edge.is-scrolled {
   opacity: 1;
+  visibility: visible;
+  transition: opacity var(--dur-fade) ease;
 }
 
 .topbar {
@@ -549,6 +565,7 @@
   left: 0;
   right: 0;
   z-index: 20;
+  contain: layout style;
   height: calc(44px + env(safe-area-inset-top, 0px));
   padding: env(safe-area-inset-top, 0px) max(var(--gutter), env(safe-area-inset-left, 0px)) 0 max(var(--gutter), env(safe-area-inset-right, 0px));
   display: grid;
@@ -612,7 +629,7 @@
   border: 0.5px solid var(--glass-border);
   box-shadow: var(--glass-highlight), var(--shadow-float);
   scale: 1;
-  transition: scale 350ms var(--ease-spring), filter 350ms var(--ease-spring);
+  transition: scale 320ms var(--ease-spring), opacity var(--dur-fade) ease;
 }
 
 @supports not (backdrop-filter: blur(1px)) {
@@ -622,14 +639,14 @@
 }
 
 .icon-btn:active:not(:disabled) {
-  scale: 0.96;
-  filter: brightness(1.06);
+  scale: 0.94;
+  opacity: 0.85;
   transition-duration: 0ms;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .icon-btn:hover {
-    filter: brightness(1.04);
+    background: var(--material-thick);
   }
 }
 
@@ -658,6 +675,7 @@
   right: max(16px, env(safe-area-inset-right, 0px));
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
   z-index: 30;
+  contain: layout style;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -668,6 +686,7 @@
 .tab-capsule {
   pointer-events: auto;
   position: relative;
+  contain: layout style;
   flex: 1;
   max-width: 420px;
   height: 64px;
@@ -698,6 +717,7 @@
   width: calc((100% - 8px) / var(--tab-count, 4));
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--color-brand) 14%, transparent);
+  will-change: transform;
   transition: transform var(--dur-seg) var(--ease-spring), opacity var(--dur-fade) ease;
   pointer-events: none;
 }
@@ -718,7 +738,12 @@
   letter-spacing: 0;
   font-weight: 500;
   white-space: nowrap;
-  transition: color var(--dur-fade) ease;
+  transition: color var(--dur-fade) ease, scale var(--motion-quick) var(--ease-spring);
+}
+
+.bnav-item:active {
+  scale: 0.94;
+  transition-duration: 0ms;
 }
 
 .bnav-item .bnav-label {
@@ -749,8 +774,8 @@
   justify-content: center;
   scale: 1;
   transition:
-    scale 350ms var(--ease-spring),
-    filter 350ms var(--ease-spring),
+    scale 320ms var(--ease-spring),
+    opacity var(--dur-fade) ease,
     background-color var(--dur-fade) ease;
 }
 
@@ -761,8 +786,8 @@
 }
 
 .dock-add-btn:active:not(:disabled) {
-  scale: 0.96;
-  filter: brightness(1.06);
+  scale: 0.94;
+  opacity: 0.9;
   transition-duration: 0ms;
 }
 
@@ -786,7 +811,7 @@
   transform-origin: right bottom;
   transition:
     scale 300ms var(--ease-spring),
-    filter 350ms var(--ease-spring),
+    opacity var(--dur-fade) ease,
     background-color var(--dur-fade) ease;
 }
 
@@ -848,15 +873,14 @@
   gap: 6px;
   scale: 1;
   transition:
-    scale 350ms var(--ease-spring),
-    filter 350ms var(--ease-spring),
+    scale 320ms var(--ease-spring),
     opacity var(--dur-fade) ease,
     background-color var(--dur-fade) ease;
 }
 
 .sidebar-add-btn:active {
   scale: 0.96;
-  filter: brightness(1.06);
+  opacity: 0.9;
   transition-duration: 0ms;
 }
 
@@ -878,6 +902,12 @@
   letter-spacing: -0.014em;
   font-weight: 500;
   color: var(--color-ink);
+  transition: background-color var(--dur-fade) ease, color var(--dur-fade) ease, scale var(--motion-quick) var(--ease-spring);
+}
+
+.side-nav-item:active {
+  scale: 0.98;
+  transition-duration: 0ms;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1038,7 +1068,8 @@
   width: calc((100% - 4px) / 2);
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--color-on-hero) 26%, transparent);
-  transform: translateX(calc(var(--segment-index) * 100%));
+  transform: translate3d(calc(var(--segment-index) * 100%), 0, 0);
+  will-change: transform;
   transition: transform var(--dur-seg) var(--ease-spring);
   pointer-events: none;
 }
@@ -1268,12 +1299,12 @@
   letter-spacing: -0.006em;
   font-weight: 500;
   scale: 1;
-  transition: scale 350ms var(--ease-spring), filter 350ms var(--ease-spring);
+  transition: scale 320ms var(--ease-spring), opacity var(--dur-fade) ease;
 }
 
 .hero-rate-stale:active:not(:disabled) {
-  scale: 0.96;
-  filter: brightness(1.06);
+  scale: 0.97;
+  opacity: 0.85;
   transition-duration: 0ms;
 }
 
@@ -1338,14 +1369,12 @@
   scale: 1;
   transition:
     background-color var(--dur-release) ease,
-    scale 350ms var(--ease-spring),
-    filter 350ms var(--ease-spring);
+    scale 320ms var(--ease-spring);
 }
 
 .add-again-chip:active {
   background: var(--color-surface-container);
   scale: 0.96;
-  filter: brightness(1.06);
   transition-duration: 0ms;
 }
 
@@ -1567,6 +1596,11 @@
   flex-shrink: 0;
 }
 
+/* Layout and style containment only (not paint) so sticky day headers keep working. */
+.day-group {
+  contain: layout style;
+}
+
 .day-group + .day-group {
   margin-top: 16px;
 }
@@ -1603,6 +1637,7 @@
   border-radius: var(--radius-card);
   border: 0.5px solid var(--color-card-edge);
   overflow: hidden;
+  contain: layout style;
 }
 
 .tx-home-row {
@@ -1614,6 +1649,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
 }
 
 .tx-home-row:not(:last-child)::after {
@@ -1918,6 +1955,11 @@
   color: var(--color-on-action);
 }
 
+.filter-chip:active:not(:disabled) {
+  scale: 0.96;
+  transition-duration: 0ms;
+}
+
 .stat-group {
   background: var(--color-surface);
   border-radius: var(--radius-card);
@@ -1969,6 +2011,7 @@
   background: var(--color-surface);
   border-radius: var(--radius-card);
   border: 0.5px solid var(--color-card-edge);
+  contain: layout style;
 }
 
 .tx-activity-row {
@@ -1979,6 +2022,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  transition: opacity var(--dur-fade) ease;
+}
+
+/* Skip off-screen row paint/layout while closed; lift containment when the action menu opens so it is never clipped. */
+.tx-activity-row:not(:has(details[open])) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+
+.tx-activity-row[data-pending="true"],
+.tx-home-row[data-pending="true"] {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .tx-activity-row:not(:last-child)::after {
@@ -2883,9 +2939,9 @@
  */
 .picker-dialog-panel {
   background: var(--material-sheet);
-  /* 20px is the ceiling for a blur that moves every frame. */
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  /* 16px keeps frosted glass responsive while the panel follows the finger at 60fps. */
+  backdrop-filter: saturate(170%) blur(16px);
+  -webkit-backdrop-filter: saturate(170%) blur(16px);
   border-top: 0.5px solid var(--glass-border);
   border-radius: 26px 26px 0 0;
   padding: 8px max(var(--gutter), env(safe-area-inset-left, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px));
@@ -3044,18 +3100,11 @@
   color: var(--color-ink-faint);
 }
 
-:root {
-  --motion-quick: 160ms;
-  --motion-enter: 240ms;
-  --motion-panel: 260ms;
-  --motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
-}
-
 /* Motion and interaction transitions. */
 button,
 .app-link,
 summary {
-  transition-property: background-color, color, border-color, box-shadow, transform, scale, opacity;
+  transition-property: background-color, color, border-color, transform, scale, opacity;
   transition-duration: var(--motion-quick);
   transition-timing-function: var(--motion-ease);
 }
@@ -3148,6 +3197,7 @@ summary:active {
   background: var(--segment-color);
   box-shadow: var(--shadow-thumb);
   translate: calc(var(--segment-index) * 100%) 0;
+  will-change: translate;
   transition: translate var(--dur-seg) var(--ease-spring);
   pointer-events: none;
 }
@@ -3432,7 +3482,12 @@ details[open] summary .disclosure-icon {
   }
 }
 
-/* Route transitions. */
+/* Route transitions: never block rapid taps, and keep page reveals crisp and GPU-composited. */
+::view-transition,
+::view-transition-group(*) {
+  pointer-events: none;
+}
+
 ::view-transition-group(.page) {
   animation: none;
 }
@@ -3442,7 +3497,7 @@ details[open] summary .disclosure-icon {
 }
 
 ::view-transition-new(.page) {
-  animation: route-in 180ms ease-out both;
+  animation: route-in 150ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 ::view-transition-group(root) {

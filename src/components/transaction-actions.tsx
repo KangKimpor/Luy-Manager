@@ -34,6 +34,14 @@ export function TransactionActions({ children }: { children: React.ReactNode }) 
       if (!window.confirm(message)) return;
     }
 
+    const row = target.closest<HTMLElement>("li");
+    const rowActions = target.closest<HTMLElement>(".row-actions");
+    const menu = target.closest<HTMLDetailsElement>("details");
+    if (menu) menu.open = false;
+    // Dim the target row on frame 1 without turning every server-rendered row into a client island.
+    if (row) row.dataset.pending = "true";
+    if (rowActions) rowActions.setAttribute("aria-busy", "true");
+
     startTransition(async () => {
       setFeedback(null);
       const result =
@@ -47,6 +55,8 @@ export function TransactionActions({ children }: { children: React.ReactNode }) 
               "Reload Activity to check whether it was restored.",
             );
       if (!result.ok) {
+        if (row) delete row.dataset.pending;
+        if (rowActions) rowActions.removeAttribute("aria-busy");
         setFeedback({ error: true, message: result.error });
         return;
       }

@@ -27,6 +27,8 @@ function failed(error: unknown): ActionResult<never> {
 function revalidateAccounts(): void {
   revalidatePath("/");
   revalidatePath("/accounts");
+  revalidatePath("/transactions");
+  revalidatePath("/reports/overall");
   revalidatePath("/add");
 }
 

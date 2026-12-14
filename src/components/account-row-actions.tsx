@@ -3,7 +3,7 @@
 import { Archive, ArchiveRestore, Ellipsis, Pencil, Trash2 } from "@/components/app-icon";
 import { AppLink as Link } from "@/components/app-link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useOptimistic, useRef, useState, useTransition } from "react";
 
 import { deleteAccount, setAccountActive } from "@/app/actions/accounts";
 import { withActionFeedback } from "@/lib/action-feedback";
@@ -23,18 +23,25 @@ export function AccountRowActions({
   transactionCount: number;
 }) {
   const router = useRouter();
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const [pending, startTransition] = useTransition();
+  const [optimisticActive, setOptimisticActive] = useOptimistic(isActive);
   const [error, setError] = useState<string | null>(null);
 
   function toggleActive() {
+    const nextActive = !optimisticActive;
     startTransition(async () => {
+      setOptimisticActive(nextActive);
       setError(null);
       const result = await withActionFeedback(
-        () => setAccountActive(accountId, !isActive),
+        () => setAccountActive(accountId, nextActive),
         "Reload Accounts to check the change.",
       );
       if (!result.ok) setError(result.error);
-      else router.refresh();
+      else {
+        if (detailsRef.current) detailsRef.current.open = false;
+        router.refresh();
+      }
     });
   }
 
@@ -48,12 +55,15 @@ export function AccountRowActions({
         "Reload Accounts to check whether it was deleted.",
       );
       if (!result.ok) setError(result.error);
-      else router.refresh();
+      else {
+        if (detailsRef.current) detailsRef.current.open = false;
+        router.refresh();
+      }
     });
   }
 
   return (
-    <details className="relative shrink-0">
+    <details ref={detailsRef} className="relative shrink-0">
       <summary
         aria-label={`Actions for ${name}`}
         className="text-ink-faint hover:text-ink flex size-11 list-none items-center justify-center rounded-full"
@@ -74,11 +84,11 @@ export function AccountRowActions({
             type="button"
             onClick={toggleActive}
             disabled={pending}
-            aria-label={isActive ? `Close ${name}` : `Reopen ${name}`}
-            title={isActive ? "Close this account" : "Reopen this account"}
+            aria-label={optimisticActive ? `Close ${name}` : `Reopen ${name}`}
+            title={optimisticActive ? "Close this account" : "Reopen this account"}
             className="text-ink-faint hover:text-ink flex size-11 items-center justify-center rounded-full disabled:opacity-40"
           >
-            {isActive ? (
+            {optimisticActive ? (
               <Archive size={14} aria-hidden="true" />
             ) : (
               <ArchiveRestore size={14} aria-hidden="true" />

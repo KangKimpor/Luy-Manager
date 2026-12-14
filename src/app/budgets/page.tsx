@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import { Plus, Target } from "@/components/app-icon";
 import { AppLink as Link } from "@/components/app-link";
 
@@ -8,38 +10,71 @@ import { CurrencyToggle } from "@/components/currency-toggle";
 import { MoneyAmount } from "@/components/money-amount";
 import { buttonVariants } from "@/components/ui/button";
 import { isDemoMode } from "@/lib/auth";
-import { listBudgetProgress } from "@/lib/data/budgets";
+import { loadBudgetsWithMonthLines } from "@/lib/data/budgets";
 import { categoryLookup, getProfile } from "@/lib/data/reference";
-import { listLedgerLinesInRange } from "@/lib/data/transactions";
 import { readDisplayCurrency } from "@/lib/display-currency";
 import { summarizeBudgetsOverview } from "@/lib/domain/budgets";
 import { categoryLabel } from "@/lib/domain/categories";
 import { spendingByCategory } from "@/lib/domain/transactions";
+import type { Category } from "@/lib/domain/types";
+import type { CurrencyCode } from "@/lib/money";
 import { monthPeriod } from "@/lib/period";
-import { loadUsdKhrRate } from "@/lib/rates/repository";
+import { loadUsdKhrRate, type RateSnapshot } from "@/lib/rates/repository";
 import { cn } from "@/lib/utils";
 
-/**
- * Budgets, PRD Section 11.
- *
- * Each budget's window comes from its own anchor day rather than the calendar
- * month. Summary ring + per-budget bars display both spending progress and
- * calendar elapsed pace via `summarizeBudgetsOverview` and `BudgetProgressBar`.
- */
-export default async function BudgetsPage() {
-  const ratePromise = loadUsdKhrRate();
-  const currentMonth = monthPeriod();
-  const [displayCurrency, { rate }, profile, categories, monthLines] = await Promise.all([
-    readDisplayCurrency(),
+function BudgetsBodySkeleton() {
+  return (
+    <div className="space-y-5" aria-hidden="true">
+      <div className="proto-card budget-summary-card">
+        <div className="skeleton size-[120px] shrink-0 rounded-full" />
+        <div className="flex-1 space-y-2.5">
+          <div className="skeleton h-7 w-28 rounded" />
+          <div className="skeleton h-4 w-36 rounded" />
+          <div className="skeleton h-4 w-48 rounded" />
+        </div>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {[0, 1, 2, 3].map((index) => (
+          <div key={index} className="proto-card space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="skeleton rounded-tile size-9" />
+                <div className="skeleton h-4 w-28 rounded" />
+              </div>
+              <div className="skeleton h-4 w-24 rounded" />
+            </div>
+            <div className="skeleton rounded-pill h-2 w-full" />
+            <div className="flex justify-between">
+              <div className="skeleton h-3.5 w-24 rounded" />
+              <div className="skeleton h-3.5 w-20 rounded" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+async function BudgetsBody({
+  displayCurrency,
+  editable,
+  ratePromise,
+  categoriesPromise,
+  budgetsDataPromise,
+}: {
+  displayCurrency: CurrencyCode;
+  editable: boolean;
+  ratePromise: Promise<RateSnapshot>;
+  categoriesPromise: Promise<Record<string, Category>>;
+  budgetsDataPromise: ReturnType<typeof loadBudgetsWithMonthLines>;
+}) {
+  const [{ rate }, categories, { progress, monthLines }] = await Promise.all([
     ratePromise,
-    getProfile(),
-    categoryLookup(),
-    listLedgerLinesInRange(currentMonth.from, currentMonth.to),
+    categoriesPromise,
+    budgetsDataPromise,
   ]);
 
-  const progress = await listBudgetProgress(rate, new Date(), profile?.timezone);
   const overview = summarizeBudgetsOverview(progress, displayCurrency, rate);
-  const editable = !isDemoMode();
 
   const budgetedCategoryIds = new Set(
     progress
@@ -61,20 +96,7 @@ export default async function BudgetsPage() {
         : "var(--color-brand)";
 
   return (
-    <div className="page-enter mx-auto max-w-4xl space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <CurrencyToggle current={displayCurrency} className="shrink-0" />
-        {editable ? (
-          <Link
-            href="/budgets/new"
-            className={cn(buttonVariants({ variant: "secondary", size: "sm" }), "px-4")}
-          >
-            <Plus size={16} aria-hidden="true" />
-            Add a budget
-          </Link>
-        ) : null}
-      </div>
-
+    <>
       {progress.length > 0 ? (
         <section className="proto-card budget-summary-card" aria-label="Overall budget summary">
           <div className="ring-wrap">
@@ -256,6 +278,59 @@ export default async function BudgetsPage() {
           </ul>
         )}
       </section>
+    </>
+  );
+}
+
+/**
+ * Budgets, PRD Section 11.
+ *
+ * Each budget's window comes from its own anchor day rather than the calendar
+ * month. Budget progress and unbudgeted spending share one union ledger read
+ * started in parallel with rate, profile, and category lookups.
+ */
+export default async function BudgetsPage() {
+  const now = new Date();
+  const currentMonth = monthPeriod(now);
+
+  const displayCurrencyPromise = readDisplayCurrency();
+  const ratePromise = loadUsdKhrRate();
+  const profilePromise = getProfile();
+  const categoriesPromise = categoryLookup();
+  const budgetsDataPromise = loadBudgetsWithMonthLines(
+    currentMonth,
+    ratePromise.then((snapshot) => snapshot.rate),
+    now,
+    profilePromise.then((profile) => profile?.timezone),
+  );
+
+  const displayCurrency = await displayCurrencyPromise;
+  const editable = !isDemoMode();
+
+  return (
+    <div className="page-enter mx-auto max-w-4xl space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <CurrencyToggle current={displayCurrency} className="shrink-0" />
+        {editable ? (
+          <Link
+            href="/budgets/new"
+            className={cn(buttonVariants({ variant: "secondary", size: "sm" }), "px-4")}
+          >
+            <Plus size={16} aria-hidden="true" />
+            Add a budget
+          </Link>
+        ) : null}
+      </div>
+
+      <Suspense fallback={<BudgetsBodySkeleton />}>
+        <BudgetsBody
+          displayCurrency={displayCurrency}
+          editable={editable}
+          ratePromise={ratePromise}
+          categoriesPromise={categoriesPromise}
+          budgetsDataPromise={budgetsDataPromise}
+        />
+      </Suspense>
     </div>
   );
 }

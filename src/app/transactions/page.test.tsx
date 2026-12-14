@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { DEMO_ACCOUNTS, DEMO_CATEGORIES, DEMO_RATE, DEMO_TRANSACTIONS } from "@/lib/demo-data";
-const mocks = vi.hoisted(() => ({ transactions: vi.fn(), deleted: vi.fn() }));
+const mocks = vi.hoisted(() => ({ transactions: vi.fn(), deleted: vi.fn(), settings: vi.fn() }));
 vi.mock("@/components/app-link", () => ({ AppLink: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a> }));
 vi.mock("@/components/currency-toggle", () => ({ CurrencyToggle: () => <span>USD / KHR</span> }));
 vi.mock("@/components/transaction-actions", () => ({ TransactionActions: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
@@ -10,14 +10,16 @@ vi.mock("@/lib/auth", () => ({ isDemoMode: () => false }));
 vi.mock("@/lib/display-currency", () => ({ readDisplayCurrency: async () => "USD" }));
 vi.mock("@/lib/rates/repository", () => ({ loadUsdKhrRate: async () => ({ rate: DEMO_RATE }) }));
 vi.mock("@/lib/data/accounts", () => ({ listAccountBalances: async () => DEMO_ACCOUNTS }));
-vi.mock("@/lib/data/reference", () => ({ listCategories: async () => DEMO_CATEGORIES, getSettings: async () => ({ weekStartsOn: 0 }), merchantLookup: async () => ({}) }));
+vi.mock("@/lib/data/reference", () => ({ listCategories: async () => DEMO_CATEGORIES, getSettings: mocks.settings, merchantLookup: async () => ({}) }));
 vi.mock("@/lib/data/transactions", () => ({ listTransactionsInRange: mocks.transactions, listDeletedTransactions: mocks.deleted }));
 import TransactionsPage from "./page";
 const rows = Array.from({ length: 26 }, (_, index) => ({ ...DEMO_TRANSACTIONS[0], id: `row-${index}`, amount: -100, currency: "USD" as const, notes: "Fuel", occurredAt: "2026-10-09T17:00:00Z" }));
 
-test("Daily renders the whole month and computes summaries", async () => {
+test("Daily renders the whole month, computes summaries, and skips unused settings", async () => {
+  mocks.settings.mockReset();
   mocks.transactions.mockResolvedValue(rows);
   render(await TransactionsPage({ searchParams: Promise.resolve({ month: "2026-10" }) }));
+  expect(mocks.settings).not.toHaveBeenCalled();
   expect(screen.getAllByRole("link", { name: "Edit Fuel" })).toHaveLength(26);
   expect(screen.getAllByText("$26.00")).toHaveLength(2);
   expect(screen.getByText("26")).toBeInTheDocument();
@@ -26,6 +28,7 @@ test("Daily renders the whole month and computes summaries", async () => {
 });
 
 test("Calendar honors settings, keeps filters in date links, and shows the selected day", async () => {
+  mocks.settings.mockReset().mockResolvedValue({ weekStartsOn: 0 });
   mocks.transactions.mockResolvedValue(rows);
   render(await TransactionsPage({ searchParams: Promise.resolve({ month: "2026-10", view: "calendar", day: "2026-10-10", q: "Fuel" }) }));
   const calendar = screen.getByLabelText("October 2026 calendar");

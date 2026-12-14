@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import { AppLink as Link } from "@/components/app-link";
 import { CurrencyToggle } from "@/components/currency-toggle";
 import { CategoryBreakdown } from "@/components/dashboard/category-breakdown";
@@ -9,22 +11,75 @@ import { listLedgerLinesInRange } from "@/lib/data/transactions";
 import { readDisplayCurrency } from "@/lib/display-currency";
 import { summarizeNetWorth } from "@/lib/domain/accounts";
 import { spendingByCategory, summarizeCashFlow } from "@/lib/domain/transactions";
-import { CURRENCIES, isZero, sum } from "@/lib/money";
-import { monthPeriod, shiftMonth, trailingMonths } from "@/lib/period";
-import { loadUsdKhrRate } from "@/lib/rates/repository";
+import type { AccountBalance, Category, LedgerLine } from "@/lib/domain/types";
+import { CURRENCIES, type CurrencyCode, isZero, sum } from "@/lib/money";
+import { monthPeriod, shiftMonth, trailingMonths, type Period } from "@/lib/period";
+import { loadUsdKhrRate, type RateSnapshot } from "@/lib/rates/repository";
 
-/**
- * Overall reports, 12-month cash flow, category split and reconstructed net worth.
- */
-export default async function ReportsOverallPage() {
-  const window = trailingMonths(12);
+function OverallReportBodySkeleton() {
+  return (
+    <div className="space-y-5" aria-hidden="true">
+      <div className="stat-group">
+        {[0, 1, 2].map((cell) => (
+          <div key={cell} className="stat-cell">
+            <div className="skeleton h-3.5 w-14 rounded" />
+            <div className="skeleton mt-1.5 h-5 w-20 rounded" />
+          </div>
+        ))}
+      </div>
 
-  const [displayCurrency, { rate }, accounts, transactions, categories] = await Promise.all([
-    readDisplayCurrency(),
-    loadUsdKhrRate(),
-    listAccountBalances(),
-    listLedgerLinesInRange(window.from, window.to),
-    categoryLookup(),
+      <section className="sec-wrap">
+        <div className="sec-head">
+          <div className="skeleton h-5 w-24 rounded" />
+          <div className="skeleton h-3.5 w-28 rounded" />
+        </div>
+        <div className="proto-card space-y-3">
+          <div className="space-y-1.5">
+            <div className="skeleton h-3.5 w-24 rounded" />
+            <div className="skeleton h-7 w-36 rounded" />
+          </div>
+          <div className="skeleton h-52 w-full rounded-xl" />
+        </div>
+      </section>
+
+      <section className="sec-wrap">
+        <div className="sec-head">
+          <div className="skeleton h-5 w-32 rounded" />
+          <div className="skeleton h-3.5 w-14 rounded" />
+        </div>
+        <div className="group-card divide-hairline divide-y">
+          {[0, 1, 2, 3, 4, 5].map((row) => (
+            <div key={row} className="flex items-center justify-between gap-3 px-4 py-3.5">
+              <div className="skeleton h-4 w-28 rounded" />
+              <div className="skeleton h-4 w-20 rounded" />
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+async function OverallReportBody({
+  window,
+  displayCurrency,
+  ratePromise,
+  accountsPromise,
+  transactionsPromise,
+  categoriesPromise,
+}: {
+  window: Period;
+  displayCurrency: CurrencyCode;
+  ratePromise: Promise<RateSnapshot>;
+  accountsPromise: Promise<AccountBalance[]>;
+  transactionsPromise: Promise<LedgerLine[]>;
+  categoriesPromise: Promise<Record<string, Category>>;
+}) {
+  const [{ rate }, accounts, transactions, categories] = await Promise.all([
+    ratePromise,
+    accountsPromise,
+    transactionsPromise,
+    categoriesPromise,
   ]);
 
   const cashFlow = summarizeCashFlow(transactions, displayCurrency, rate);
@@ -34,15 +89,32 @@ export default async function ReportsOverallPage() {
   const months = Array.from({ length: 12 }, (_, index) =>
     shiftMonth(monthPeriod(window.to), index - 11),
   );
+  const monthBounds = months.map((month) => ({
+    fromMs: month.from.getTime(),
+    toMs: month.to.getTime(),
+  }));
 
-  const monthly = months.map((month) => {
-    const inMonth = transactions.filter((transaction) => {
-      const at = new Date(transaction.occurredAt);
-      return at >= month.from && at <= month.to;
-    });
+  // Group into monthly buckets and currency slices in one pass instead of 14
+  // separate full scans and repeated `new Date()` allocations.
+  const monthBuckets: LedgerLine[][] = months.map(() => []);
+  const currencyBuckets: Record<CurrencyCode, LedgerLine[]> = { USD: [], KHR: [] };
 
-    return { month, flow: summarizeCashFlow(inMonth, displayCurrency, rate) };
-  });
+  for (const transaction of transactions) {
+    currencyBuckets[transaction.currency].push(transaction);
+    const at = new Date(transaction.occurredAt).getTime();
+    for (let index = 0; index < monthBounds.length; index += 1) {
+      const bound = monthBounds[index];
+      if (at >= bound.fromMs && at <= bound.toMs) {
+        monthBuckets[index].push(transaction);
+        break;
+      }
+    }
+  }
+
+  const monthly = months.map((month, index) => ({
+    month,
+    flow: summarizeCashFlow(monthBuckets[index], displayCurrency, rate),
+  }));
 
   const trend: Array<{ label: string; minor: number }> = [];
   let running = netWorthNow.minor;
@@ -53,11 +125,7 @@ export default async function ReportsOverallPage() {
 
   const spendByCurrency = CURRENCIES.map((code) => ({
     code,
-    spent: summarizeCashFlow(
-      transactions.filter((transaction) => transaction.currency === code),
-      displayCurrency,
-      rate,
-    ).expense,
+    spent: summarizeCashFlow(currencyBuckets[code], displayCurrency, rate).expense,
   }));
 
   const spendTotal = sum(
@@ -76,14 +144,7 @@ export default async function ReportsOverallPage() {
   );
 
   return (
-    <div className="page-enter mx-auto max-w-4xl space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <Link href="/reports" className="text-link font-medium">
-          Monthly view
-        </Link>
-        <CurrencyToggle current={displayCurrency} className="shrink-0" />
-      </div>
-
+    <>
       <div className="stat-group" aria-label="Twelve-month totals">
         <div className="stat-cell">
           <span className="stat-label">Came in</span>
@@ -218,6 +279,43 @@ export default async function ReportsOverallPage() {
           </div>
         </section>
       </div>
+    </>
+  );
+}
+
+/**
+ * Overall reports, 12-month cash flow, category split and reconstructed net worth.
+ */
+export default async function ReportsOverallPage() {
+  const window = trailingMonths(12);
+
+  const displayCurrencyPromise = readDisplayCurrency();
+  const ratePromise = loadUsdKhrRate();
+  const accountsPromise = listAccountBalances();
+  const transactionsPromise = listLedgerLinesInRange(window.from, window.to);
+  const categoriesPromise = categoryLookup();
+
+  const displayCurrency = await displayCurrencyPromise;
+
+  return (
+    <div className="page-enter mx-auto max-w-4xl space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <Link href="/reports" className="text-link font-medium">
+          Monthly view
+        </Link>
+        <CurrencyToggle current={displayCurrency} className="shrink-0" />
+      </div>
+
+      <Suspense fallback={<OverallReportBodySkeleton />}>
+        <OverallReportBody
+          window={window}
+          displayCurrency={displayCurrency}
+          ratePromise={ratePromise}
+          accountsPromise={accountsPromise}
+          transactionsPromise={transactionsPromise}
+          categoriesPromise={categoriesPromise}
+        />
+      </Suspense>
     </div>
   );
 }

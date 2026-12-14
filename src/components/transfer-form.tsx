@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, ArrowRightLeft, Check, SlidersHorizontal, TriangleAlert } from "@/components/app-icon";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   AmountDisplay,
@@ -114,8 +114,12 @@ export function TransferForm({
     onNoteChange?.(next);
   }
 
-  const from = accounts.find((a) => a.accountId === fromId);
-  const to = accounts.find((a) => a.accountId === toId);
+  const accountById = useMemo(
+    () => new Map(accounts.map((account) => [account.accountId, account])),
+    [accounts],
+  );
+  const from = accountById.get(fromId);
+  const to = accountById.get(toId);
 
   const sentCurrency: CurrencyCode = from?.currency ?? "USD";
   const amount = useMemo(
@@ -168,11 +172,14 @@ export function TransferForm({
   const fromChoices = useMemo(() => fromRanked.map(accountChoiceOf), [fromRanked]);
   const toChoices = useMemo(() => toRanked.map(accountChoiceOf), [toRanked]);
 
-  function press(key: KeypadKey) {
-    setSaved(null);
-    setSaveError(null);
-    setRaw((current) => pressAmountKey(current, key, sentCurrency));
-  }
+  const press = useCallback(
+    (key: KeypadKey) => {
+      setSaved(null);
+      setSaveError(null);
+      setRaw((current) => pressAmountKey(current, key, sentCurrency));
+    },
+    [sentCurrency],
+  );
 
   function selectFrom(account: AccountBalance) {
     setSaved(null);

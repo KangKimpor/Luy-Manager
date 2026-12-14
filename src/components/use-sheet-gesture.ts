@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
 import { project, rubberband, springPath } from "@/lib/fluid";
 
@@ -50,11 +50,21 @@ export function useSheetGesture({
   /** Called once the sheet has left the screen. */
   onDismiss: () => void;
 }) {
-  const drag = useRef<{ pointerId: number; startY: number; startOffset: number; offset: number; samples: Sample[] } | null>(
-    null,
-  );
+  const drag = useRef<{
+    pointerId: number;
+    startY: number;
+    startOffset: number;
+    offset: number;
+    panelHeight: number;
+    samples: Sample[];
+  } | null>(null);
   const running = useRef<Animation | null>(null);
   const dismissing = useRef(false);
+
+  useEffect(() => () => {
+    running.current?.cancel();
+    running.current = null;
+  }, []);
 
   function animateTo(
     from: number,
@@ -72,8 +82,9 @@ export function useSheetGesture({
     const { releaseOnFinish, ...spring } = options;
     const { values, duration } = springPath({ from, to, velocity, ...spring });
     running.current?.cancel();
+    panel.style.willChange = "transform";
     const animation = panel.animate(
-      values.map((y) => ({ transform: `translateY(${y}px)` })),
+      values.map((y) => ({ transform: `translate3d(0, ${y}px, 0)` })),
       { duration, easing: "linear", fill: "forwards" },
     );
     running.current = animation;
@@ -81,6 +92,7 @@ export function useSheetGesture({
       // A newer grab replaced this animation, so its ending is no longer ours to act on.
       if (running.current !== animation) return;
       running.current = null;
+      panel.style.willChange = "";
       done();
       // A settled sheet is back at rest, so the held end frame is no longer needed.
       if (releaseOnFinish) animation.cancel();
@@ -90,7 +102,10 @@ export function useSheetGesture({
   function settle(from: number, velocity: number) {
     animateTo(from, 0, velocity, { response: RESPONSE_SETTLE, releaseOnFinish: true }, () => {
       const panel = panelRef.current;
-      if (panel) panel.style.transform = "";
+      if (panel) {
+        panel.style.transform = "";
+        panel.style.willChange = "";
+      }
     });
   }
 
@@ -133,12 +148,15 @@ export function useSheetGesture({
     // Start from the presentation value, never the target: catching a sheet
     // that is closing must not make it jump.
     const offset = liveOffset(panel);
+    // Measure once on grab so pointermove never forces layout while dragging.
+    const panelHeight = panel.offsetHeight;
     running.current?.cancel();
     running.current = null;
     // The entrance is a CSS animation, which would outrank the inline transform while it runs.
     panel.getAnimations?.().forEach((animation) => animation.cancel());
     dismissing.current = false;
-    panel.style.transform = `translateY(${offset}px)`;
+    panel.style.willChange = "transform";
+    panel.style.transform = `translate3d(0, ${offset}px, 0)`;
 
     event.currentTarget.setPointerCapture?.(event.pointerId);
     drag.current = {
@@ -146,6 +164,7 @@ export function useSheetGesture({
       startY: event.clientY,
       startOffset: offset,
       offset,
+      panelHeight,
       samples: [{ time: event.timeStamp, y: event.clientY }],
     };
   }
@@ -157,9 +176,9 @@ export function useSheetGesture({
 
     const raw = state.startOffset + (event.clientY - state.startY);
     // Down is free. Up past the resting position resists, like pulling a rubber band.
-    const offset = raw >= 0 ? raw : rubberband(raw, panel.offsetHeight);
+    const offset = raw >= 0 ? raw : rubberband(raw, state.panelHeight);
     state.offset = offset;
-    panel.style.transform = `translateY(${offset}px)`;
+    panel.style.transform = `translate3d(0, ${offset}px, 0)`;
 
     state.samples.push({ time: event.timeStamp, y: event.clientY });
     while (state.samples.length > 2 && event.timeStamp - state.samples[0].time > VELOCITY_WINDOW_MS) {
@@ -180,7 +199,7 @@ export function useSheetGesture({
 
     // Decide from where the flick was heading, not from where it let go.
     const projected = state.offset + project(velocity, FLICK_DECELERATION);
-    const threshold = Math.min(panel.offsetHeight * 0.4, 160);
+    const threshold = Math.min(state.panelHeight * 0.4, 160);
 
     if (projected > threshold) leave(state.offset, velocity);
     else settle(state.offset, velocity);

@@ -33,6 +33,10 @@ function failed(error: unknown): ActionResult<never> {
 function revalidateRates(): void {
   revalidatePath("/");
   revalidatePath("/accounts");
+  revalidatePath("/transactions");
+  revalidatePath("/budgets");
+  revalidatePath("/reports");
+  revalidatePath("/reports/overall");
   revalidatePath("/settings");
   revalidatePath("/add");
 }

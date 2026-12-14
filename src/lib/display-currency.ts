@@ -18,6 +18,7 @@
  */
 
 import { cookies } from "next/headers";
+import { cache } from "react";
 
 import { type CurrencyCode, isCurrencyCode } from "@/lib/money";
 
@@ -48,11 +49,11 @@ export function parseDisplayCurrency(value: string | undefined | null): Currency
   return value && isCurrencyCode(value) ? value : DEFAULT_DISPLAY_CURRENCY;
 }
 
-/** The currency to report totals in for this request. */
-export async function readDisplayCurrency(): Promise<CurrencyCode> {
+/** The currency to report totals in for this request, deduplicated across components. */
+export const readDisplayCurrency = cache(async (): Promise<CurrencyCode> => {
   const store = await cookies();
   return parseDisplayCurrency(store.get(DISPLAY_CURRENCY_COOKIE)?.value);
-}
+});
 
 /** The other currency, for the "or see it in ..." affordance beside a total. */
 export function otherCurrency(currency: CurrencyCode): CurrencyCode {

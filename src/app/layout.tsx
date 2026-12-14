@@ -17,6 +17,9 @@ import "./globals.css";
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
+  display: "swap",
+  // Apple devices use San Francisco first via -apple-system, so skipping preload
+  // avoids fetching Inter on iOS and macOS where it is only a fallback.
   preload: false,
 });
 
@@ -38,6 +41,8 @@ const khmer = localFont({
   variable: "--font-khmer",
   weight: "100 900",
   display: "swap",
+  // Single-glyph currency sign subset; do not emit an Arial fallback metric face.
+  adjustFontFallback: false,
 });
 
 export const metadata: Metadata = {

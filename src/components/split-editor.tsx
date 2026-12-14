@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { Plus, X } from "@/components/app-icon";
 
 import { CategoryPicker } from "@/components/category-picker";
@@ -89,46 +90,45 @@ export function SplitEditor({
   categories: readonly Category[];
   onChange: (next: SplitDraft[]) => void;
 }) {
-  const parts = previewParts(splits, parentAmount);
   const currency: CurrencyCode = parentAmount.currency;
+  const { parts, redistributed, enteredTotal, drift } = useMemo(() => {
+    const filled = parseSplits(splits);
+    const nextParts = previewParts(splits, parentAmount);
+    const nextRedistributed = nextParts
+      ? nextParts.map((part, index) => {
+          try {
+            const typed = absolute(parseAmount(filled[index]?.amount ?? "0", currency));
+            return typed.minor !== part.minor;
+          } catch {
+            return false;
+          }
+        })
+      : [];
 
-  /**
-   * Whether each row's stored amount will differ from what was typed.
-   *
-   * Computed once here rather than inline in the list, so the row only says "saved
-   * as" when redistribution actually changes that part.
-   */
-  const filled = parseSplits(splits);
-  const redistributed = parts
-    ? parts.map((part, index) => {
-        try {
-          const typed = absolute(parseAmount(filled[index]?.amount ?? "0", currency));
-          return typed.minor !== part.minor;
-        } catch {
-          return false;
-        }
-      })
-    : [];
-
-  // The entered figures before redistribution, to tell the user when they do not
-  // add up to the transaction and are about to be scaled.
-  const enteredTotal = (() => {
-    const parsed = parseSplits(splits);
-    if (parsed.length === 0) return null;
-    try {
-      return sum(
-        parsed.map((split) => absolute(parseAmount(split.amount, currency))),
-        currency,
-      );
-    } catch {
-      return null;
+    let nextEnteredTotal: Money | null = null;
+    if (filled.length > 0) {
+      try {
+        nextEnteredTotal = sum(
+          filled.map((split) => absolute(parseAmount(split.amount, currency))),
+          currency,
+        );
+      } catch {
+        nextEnteredTotal = null;
+      }
     }
-  })();
 
-  const drift =
-    enteredTotal && parentAmount.minor !== 0
-      ? subtract(enteredTotal, absolute(parentAmount))
-      : null;
+    const nextDrift =
+      nextEnteredTotal && parentAmount.minor !== 0
+        ? subtract(nextEnteredTotal, absolute(parentAmount))
+        : null;
+
+    return {
+      parts: nextParts,
+      redistributed: nextRedistributed,
+      enteredTotal: nextEnteredTotal,
+      drift: nextDrift,
+    };
+  }, [splits, parentAmount, currency]);
 
   function update(id: string, patch: Partial<SplitDraft>) {
     onChange(splits.map((split) => (split.id === id ? { ...split, ...patch } : split)));

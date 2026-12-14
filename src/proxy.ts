@@ -26,13 +26,14 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
  * authorization decision.
  */
 
-/** Paths reachable without a session. */
-const PUBLIC_PREFIXES = [
+/**
+ * Public endpoints that authenticate outside browser cookies (cron secret or
+ * bearer token). They never carry a cookie session to refresh, so skipping
+ * Supabase client creation and `getClaims()` avoids wasted work on every call.
+ */
+const STATELESS_PUBLIC_PREFIXES = [
   // Native sync validates its own bearer session in the route.
   "/api/native/sync",
-  "/login",
-  // The OAuth and magic-link handshake, which by definition runs unauthenticated.
-  "/auth",
   // Guarded by CRON_SECRET instead; a session would make no sense for a cron job.
   "/api/rates/refresh",
   /*
@@ -48,10 +49,22 @@ const PUBLIC_PREFIXES = [
   "/api/telegram/webhook",
 ];
 
-function isPublic(pathname: string): boolean {
-  return PUBLIC_PREFIXES.some(
+/** Paths reachable without a session. */
+const PUBLIC_PREFIXES = [
+  ...STATELESS_PUBLIC_PREFIXES,
+  "/login",
+  // The OAuth and magic-link handshake, which by definition runs unauthenticated.
+  "/auth",
+];
+
+function matchesPrefix(pathname: string, prefixes: readonly string[]): boolean {
+  return prefixes.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
+}
+
+function isPublic(pathname: string): boolean {
+  return matchesPrefix(pathname, PUBLIC_PREFIXES);
 }
 
 export async function proxy(request: NextRequest) {
@@ -59,6 +72,11 @@ export async function proxy(request: NextRequest) {
   // makes `npm run dev` work on a fresh clone. Redirecting to a sign-in page that
   // cannot possibly succeed would break that.
   if (!isSupabaseConfigured()) return NextResponse.next({ request });
+
+  const { pathname } = request.nextUrl;
+  if (matchesPrefix(pathname, STATELESS_PUBLIC_PREFIXES)) {
+    return NextResponse.next({ request });
+  }
 
   let response = NextResponse.next({ request });
 
@@ -108,8 +126,6 @@ export async function proxy(request: NextRequest) {
   // so this does not widen what a revoked session can reach.
   const { data } = await supabase.auth.getClaims();
   const user = data?.claims ?? null;
-
-  const { pathname } = request.nextUrl;
 
   if (!user && !isPublic(pathname)) {
     const url = request.nextUrl.clone();

@@ -3,6 +3,15 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
+const OVERVIEW_PATHS = new Set([
+  "/",
+  "/accounts",
+  "/transactions",
+  "/budgets",
+  "/reports",
+  "/reports/overall",
+]);
+
 /**
  * Registers the service worker.
  *
@@ -22,7 +31,7 @@ export function ServiceWorkerRegistration() {
       // Overview screens can change while Telegram or another device is in use.
       // Entry and settings screens keep their draft, even after a long pause.
       if (!navigator.onLine || document.visibilityState !== "visible") return;
-      if (!["/", "/accounts", "/transactions", "/budgets", "/reports", "/reports/overall"].includes(window.location.pathname)) return;
+      if (!OVERVIEW_PATHS.has(window.location.pathname)) return;
       if (document.activeElement?.matches("input, textarea, select, [contenteditable='true']")) return;
       const now = Date.now();
       if (now - refreshedAt < 5000) return;
@@ -73,6 +82,9 @@ export function ServiceWorkerRegistration() {
     let registration: ServiceWorkerRegistration | undefined;
     let cancelled = false;
     let checkedAt = 0;
+    let idleHandle: number | null = null;
+    let timerHandle: number | null = null;
+
     const checkUpdate = () => {
       if (!registration || document.visibilityState !== "visible" || !navigator.onLine) return;
       const now = Date.now();
@@ -81,8 +93,8 @@ export function ServiceWorkerRegistration() {
       void registration.update().catch(() => undefined);
     };
 
-    // After load, so registration never competes with the first paint.
     const register = () => {
+      if (cancelled) return;
       navigator.serviceWorker.register("/sw.js", {
         scope: "/",
         updateViaCache: "none",
@@ -97,14 +109,31 @@ export function ServiceWorkerRegistration() {
       });
     };
 
-    if (document.readyState === "complete") register();
-    else window.addEventListener("load", register, { once: true });
+    // Defer registration until after load and main-thread idle so installing the
+    // worker never competes with hydration, LCP paint, or initial taps.
+    const scheduleRegister = () => {
+      if (cancelled) return;
+      if (typeof window.requestIdleCallback === "function") {
+        idleHandle = window.requestIdleCallback(register, { timeout: 2500 });
+      } else {
+        timerHandle = window.setTimeout(register, 1500);
+      }
+    };
+
+    if (document.readyState === "complete") scheduleRegister();
+    else window.addEventListener("load", scheduleRegister, { once: true });
     document.addEventListener("visibilitychange", checkUpdate);
     window.addEventListener("online", checkUpdate);
 
     return () => {
       cancelled = true;
-      window.removeEventListener("load", register);
+      window.removeEventListener("load", scheduleRegister);
+      if (idleHandle !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleHandle);
+      }
+      if (timerHandle !== null) {
+        window.clearTimeout(timerHandle);
+      }
       document.removeEventListener("visibilitychange", checkUpdate);
       window.removeEventListener("online", checkUpdate);
     };

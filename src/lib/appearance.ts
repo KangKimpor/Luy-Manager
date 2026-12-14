@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { cache } from "react";
 
 export const APPEARANCE_COOKIE = "luy.appearance";
 
@@ -25,8 +26,8 @@ export function appearanceThemeAttribute(appearance: Appearance): "light" | "dar
   return appearance === "system" ? undefined : appearance;
 }
 
-/** The appearance preference for this request. */
-export async function readAppearance(): Promise<Appearance> {
+/** The appearance preference for this request, deduplicated across layout and pages. */
+export const readAppearance = cache(async (): Promise<Appearance> => {
   const store = await cookies();
   return parseAppearance(store.get(APPEARANCE_COOKIE)?.value);
-}
+});

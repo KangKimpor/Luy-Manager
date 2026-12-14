@@ -2,6 +2,11 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
+  poweredByHeader: false,
+  compress: true,
+  images: {
+    formats: ["image/avif", "image/webp"],
+  },
   // A package-lock in the parent directory otherwise makes Turbopack watch a
   // much broader workspace. Pinning the actual app root cuts file watching and
   // invalidation work in development and removes the production-build warning.

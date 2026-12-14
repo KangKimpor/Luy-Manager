@@ -6,6 +6,7 @@ const source = readFileSync(new URL("../../../public/sw.js", import.meta.url), "
 
 interface WorkerEvent {
   request?: { method: string; url: string; mode?: string };
+  preloadResponse?: Promise<Response | undefined>;
   waitUntil: (work: Promise<unknown>) => void;
   respondWith: (response: Promise<Response>) => void;
 }
@@ -27,20 +28,27 @@ function worker() {
     headers: { "Content-Type": "application/javascript" },
   }));
   const claim = vi.fn().mockResolvedValue(undefined);
+  const enablePreload = vi.fn().mockResolvedValue(undefined);
   runInNewContext(source, {
     URL, Response, caches, fetch,
     self: {
       location: new URL("https://luy.test"),
       clients: { claim },
+      registration: { navigationPreload: { enable: enablePreload } },
       skipWaiting: vi.fn().mockResolvedValue(undefined),
       addEventListener: (type: string, callback: (event: WorkerEvent) => void) => { listeners[type] = callback; },
     },
   });
-  const dispatch = async (type: string, request?: WorkerEvent["request"]) => {
+  const dispatch = async (
+    type: string,
+    request?: WorkerEvent["request"],
+    preloadResponse?: Promise<Response | undefined>,
+  ) => {
     const work: Promise<unknown>[] = [];
     let response: Promise<Response> | undefined;
     listeners[type]({
       request,
+      preloadResponse,
       waitUntil: (promise) => { work.push(promise); },
       respondWith: (promise) => { response = promise; },
     });
@@ -48,15 +56,16 @@ function worker() {
     await Promise.all(work);
     return result;
   };
-  return { cache, caches, fetch, claim, dispatch };
+  return { cache, caches, fetch, claim, enablePreload, dispatch };
 }
 
 describe("installed app cache boundaries", () => {
-  it("retires this app's old caches while preserving other origin caches", async () => {
+  it("retires this app's old caches, enables navigation preload, and preserves other origin caches", async () => {
     const app = worker();
     app.caches.keys.mockResolvedValue(["luy-v1-shell", "luy-v2-assets", "another-app"]);
     await app.dispatch("activate");
     expect(app.caches.delete.mock.calls.map(([key]) => key)).toEqual(["luy-v1-shell"]);
+    expect(app.enablePreload).toHaveBeenCalledOnce();
     expect(app.claim).toHaveBeenCalledOnce();
   });
 
@@ -83,9 +92,9 @@ describe("installed app cache boundaries", () => {
     expect(await response?.text()).toBe("asset");
   });
 
-  it("keeps static cache writes alive and evicts old build assets", async () => {
+  it("keeps static cache writes alive and evicts old build assets beyond cap", async () => {
     const app = worker();
-    app.cache.keys.mockResolvedValue(Array.from({ length: 60 }, (_, i) => `asset-${i}`));
+    app.cache.keys.mockResolvedValue(Array.from({ length: 108 }, (_, i) => `asset-${i}`));
     await app.dispatch("fetch", {
       method: "GET", url: "https://luy.test/_next/static/chunks/version.js",
     });
@@ -94,13 +103,31 @@ describe("installed app cache boundaries", () => {
     expect(app.cache.delete).toHaveBeenLastCalledWith("asset-11");
   });
 
-  it("never stores an HTML redirect/error body as a JavaScript chunk", async () => {
+  it("never stores an HTML redirect/error body as a JavaScript chunk or icon", async () => {
     const app = worker();
     app.fetch.mockResolvedValue(new Response("sign in", { headers: { "Content-Type": "text/html" } }));
     await app.dispatch("fetch", {
       method: "GET", url: "https://luy.test/_next/static/chunks/version.js",
     });
+    await app.dispatch("fetch", {
+      method: "GET", url: "https://luy.test/icons/icon-192.png",
+    });
     expect(app.cache.put).not.toHaveBeenCalled();
+  });
+
+  it("uses navigation preload response before issuing a duplicate network fetch", async () => {
+    const app = worker();
+    const preloaded = new Response("<html>fresh</html>", {
+      headers: { "Content-Type": "text/html" },
+    });
+    const response = await app.dispatch(
+      "fetch",
+      { method: "GET", url: "https://luy.test/accounts", mode: "navigate" },
+      Promise.resolve(preloaded),
+    );
+    expect(await response?.text()).toBe("<html>fresh</html>");
+    expect(app.fetch).not.toHaveBeenCalled();
+    expect(app.caches.open).not.toHaveBeenCalled();
   });
 
   it("shows a non-cacheable offline notice instead of stale ledger HTML", async () => {

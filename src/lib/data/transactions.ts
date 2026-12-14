@@ -182,19 +182,57 @@ export async function listRecentTransactions(
   limit = 5,
 ): Promise<Transaction[]> {
   const size = Math.min(200, Math.max(1, Math.trunc(limit)));
-  const context = await dataContext();
-  if (!context) return filterDemo(filter).slice(0, size);
-
-  const { data, error } = await applyFilter(
-    context.supabase.from("transactions").select(TRANSACTION_COLUMNS),
-    filter,
-  ).order("occurred_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(size);
-
-  if (error) throw new DataError("load your recent transactions", error);
-  return mapRows(asRows(data), toTransaction, "transactions");
+  return listRecentTransactionsCached(
+    filter.from?.getTime(),
+    filter.to?.getTime(),
+    filter.accountId,
+    filter.categoryId,
+    filter.type,
+    filter.search?.trim() || undefined,
+    Boolean(filter.includeDeleted),
+    size,
+  );
 }
+
+/**
+ * Primitive-keyed request cache for recent transaction queries so streaming
+ * dashboard cards and shared helpers never run the same preview query twice.
+ */
+const listRecentTransactionsCached = cache(
+  async (
+    fromMs: number | undefined,
+    toMs: number | undefined,
+    accountId: string | undefined,
+    categoryId: string | undefined,
+    type: TransactionType | undefined,
+    search: string | undefined,
+    includeDeleted: boolean,
+    size: number,
+  ): Promise<Transaction[]> => {
+    const filter: TransactionFilter = {
+      from: fromMs !== undefined ? new Date(fromMs) : undefined,
+      to: toMs !== undefined ? new Date(toMs) : undefined,
+      accountId,
+      categoryId,
+      type,
+      search,
+      includeDeleted,
+    };
+    const context = await dataContext();
+    if (!context) return filterDemo(filter).slice(0, size);
+
+    const { data, error } = await applyFilter(
+      context.supabase.from("transactions").select(TRANSACTION_COLUMNS),
+      filter,
+    )
+      .order("occurred_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(size);
+
+    if (error) throw new DataError("load your recent transactions", error);
+    return mapRows(asRows(data), toTransaction, "transactions");
+  },
+);
 
 /**
  * Slim recent rows for entry habit learning on /add.
@@ -225,22 +263,39 @@ export const listEntryHabitLines = cache(async (limit = 200): Promise<EntryHabit
  * Aggregations need every matching row. Explicit pages avoid PostgREST's response
  * cap silently cutting an annual report short. Count once, then read the remaining
  * pages in parallel, using the first page's actual size if the API cap is lower.
+ *
+ * Keyed internally by primitive millisecond timestamps so two server components
+ * calling with distinct `Date` instances for the same period share one query.
  */
-export const listTransactionsInRange = cache(
-  async (from: Date, to: Date): Promise<Transaction[]> => {
-    validateRange(from, to);
+export async function listTransactionsInRange(from: Date, to: Date): Promise<Transaction[]> {
+  validateRange(from, to);
+  return listTransactionsInRangeCached(from.getTime(), to.getTime());
+}
+
+const listTransactionsInRangeCached = cache(
+  async (fromMs: number, toMs: number): Promise<Transaction[]> => {
+    const from = new Date(fromMs);
+    const to = new Date(toMs);
     const context = await dataContext();
     if (!context) return filterDemo({ from, to });
     return readTransactionsInRange(context, from, to);
   },
 );
 
-export const listLedgerLinesInRange = cache(async (from: Date, to: Date): Promise<LedgerLine[]> => {
+export async function listLedgerLinesInRange(from: Date, to: Date): Promise<LedgerLine[]> {
   validateRange(from, to);
-  const context = await dataContext();
-  if (!context) return filterDemo({ from, to });
-  return readLedgerLinesInRange(context, from, to);
-});
+  return listLedgerLinesInRangeCached(from.getTime(), to.getTime());
+}
+
+const listLedgerLinesInRangeCached = cache(
+  async (fromMs: number, toMs: number): Promise<LedgerLine[]> => {
+    const from = new Date(fromMs);
+    const to = new Date(toMs);
+    const context = await dataContext();
+    if (!context) return filterDemo({ from, to });
+    return readLedgerLinesInRange(context, from, to);
+  },
+);
 
 function validateRange(from: Date, to: Date) {
   if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to) {
@@ -302,7 +357,7 @@ async function readRangeRows(context: DataContext, from: Date, to: Date, columns
 }
 
 /** One transaction, for the edit form. */
-export async function getTransaction(id: string): Promise<Transaction | null> {
+export const getTransaction = cache(async (id: string): Promise<Transaction | null> => {
   const context = await dataContext();
   if (!context) return DEMO_TRANSACTIONS.find((t) => t.id === id) ?? null;
 
@@ -315,10 +370,10 @@ export async function getTransaction(id: string): Promise<Transaction | null> {
   if (error) throw new DataError("load that transaction", error);
   const row = asRow(data);
   return row ? toTransaction(row) : null;
-}
+});
 
 /** Both legs of a transfer, so editing or deleting one can act on the pair. */
-export async function getTransferGroup(groupId: string): Promise<Transaction[]> {
+export const getTransferGroup = cache(async (groupId: string): Promise<Transaction[]> => {
   const context = await dataContext();
   if (!context) {
     return DEMO_TRANSACTIONS.filter((t) => t.transferGroupId === groupId);
@@ -332,10 +387,10 @@ export async function getTransferGroup(groupId: string): Promise<Transaction[]> 
 
   if (error) throw new DataError("load that transfer", error);
   return mapRows(asRows(data), toTransaction, "transactions");
-}
+});
 
 /** The individual currencies tendered for one payment (PRD Section 7). */
-export async function listTenders(transactionId: string): Promise<TransactionTender[]> {
+export const listTenders = cache(async (transactionId: string): Promise<TransactionTender[]> => {
   const context = await dataContext();
   if (!context) return [];
 
@@ -346,10 +401,10 @@ export async function listTenders(transactionId: string): Promise<TransactionTen
 
   if (error) throw new DataError("load the payment breakdown", error);
   return mapRows(asRows(data), toTransactionTender, "transaction_tenders");
-}
+});
 
 /** The category split of one transaction (PRD Section 8). */
-export async function listSplits(transactionId: string): Promise<TransactionSplit[]> {
+export const listSplits = cache(async (transactionId: string): Promise<TransactionSplit[]> => {
   const context = await dataContext();
   if (!context) return [];
 
@@ -360,7 +415,7 @@ export async function listSplits(transactionId: string): Promise<TransactionSpli
 
   if (error) throw new DataError("load the split breakdown", error);
   return mapRows(asRows(data), toTransactionSplit, "transaction_splits");
-}
+});
 
 /** Soft-deleted transactions, newest first, for the restore view. */
 export async function listDeletedTransactions(limit = 50, filter: TransactionFilter = {}): Promise<Transaction[]> {

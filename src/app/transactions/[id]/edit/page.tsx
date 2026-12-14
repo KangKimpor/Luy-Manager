@@ -11,9 +11,7 @@ import { countCategoryUsage } from "@/lib/domain/entry-habits";
 export default async function EditTransactionPage(props: {
   params: Promise<{ id: string }>;
 }) {
-  await requireUser();
-
-  const { id } = await props.params;
+  const [, { id }] = await Promise.all([requireUser(), props.params]);
   const [transaction, accounts, categories, profile, history, mainAccountIds] = await Promise.all([
     getTransaction(id),
     listAccountBalances(),

@@ -13,6 +13,7 @@
 
 import { cache } from "react";
 
+import { getServerClient } from "@/lib/auth";
 import { calendarDate } from "@/lib/calendar";
 
 import {
@@ -22,7 +23,6 @@ import {
   RateTable,
 } from "@/lib/money";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
-import { createClient } from "@/lib/supabase/server";
 
 /** A rate older than this many days is called out in the UI. */
 export const STALE_AFTER_DAYS = 2;
@@ -124,51 +124,62 @@ export function fallbackSnapshot(): RateSnapshot {
 export async function loadUsdKhrRate(
   { asOf = new Date(), timezone = "Asia/Phnom_Penh" }: { asOf?: Date; timezone?: string } = {},
 ): Promise<RateSnapshot> {
-  return loadUsdKhrRateCached(asOf, timezone);
+  if (!isSupabaseConfigured()) return fallbackSnapshot();
+
+  const asOfDate = calendarDate(asOf, timezone);
+  const resolved = await loadUsdKhrRateRowCached(asOfDate);
+  if (!resolved) return fallbackSnapshot();
+
+  const snapshot = classify(resolved.rate, asOf);
+  return { ...snapshot, isUserOverride: resolved.isUserOverride };
 }
 
 /**
- * Request-scoped cache wrapper. `cache()` deduplicates by argument identity, so
- * the Date and string are passed as separate primitives rather than an object
- * that would be a new reference on every call. Without this, a page that calls
- * `loadUsdKhrRate` twice in the same render (directly plus through an action)
- * would query the database twice for the same row.
+ * Request-scoped cache wrapper keyed by primitive calendar date string.
+ *
+ * `React.cache()` compares arguments with `Object.is`, so passing a `Date`
+ * (especially the default `new Date()`) would miss on every call within the
+ * same render. Keying on `YYYY-MM-DD` guarantees one query per calendar date
+ * per request, and sharing `getServerClient()` avoids creating another client.
  */
-const loadUsdKhrRateCached = cache(async (asOf: Date, timezone: string): Promise<RateSnapshot> => {
-  if (!isSupabaseConfigured()) return fallbackSnapshot();
+const loadUsdKhrRateRowCached = cache(
+  async (
+    asOfDate: string,
+  ): Promise<{ rate: ExchangeRate; isUserOverride: boolean } | null> => {
+    const supabase = await getServerClient();
 
-  const supabase = await createClient();
-  const asOfDate = calendarDate(asOf, timezone);
+    const { data, error } = await supabase
+      .from("exchange_rates")
+      .select("rate, base_currency, quote_currency, as_of, source, user_id")
+      .eq("base_currency", "USD")
+      .eq("quote_currency", "KHR")
+      // Most recent rate on or before the date, never a future one: a settled
+      // figure must stay settled.
+      .lte("as_of", asOfDate)
+      .order("as_of", { ascending: false })
+      // A user override and the global row can share a date; fetch both and prefer
+      // the override rather than relying on row order.
+      .limit(4);
 
-  const { data, error } = await supabase
-    .from("exchange_rates")
-    .select("rate, base_currency, quote_currency, as_of, source, user_id")
-    .eq("base_currency", "USD")
-    .eq("quote_currency", "KHR")
-    // Most recent rate on or before the date, never a future one: a settled
-    // figure must stay settled.
-    .lte("as_of", asOfDate)
-    .order("as_of", { ascending: false })
-    // A user override and the global row can share a date; fetch both and prefer
-    // the override rather than relying on row order.
-    .limit(8);
+    if (error || !data || data.length === 0) return null;
 
-  if (error || !data || data.length === 0) return fallbackSnapshot();
+    const newestDate = data[0].as_of;
+    const sameDay = data.filter((row) => row.as_of === newestDate);
+    const override = sameDay.find((row) => row.user_id !== null);
+    const chosen = override ?? sameDay[0];
 
-  const newestDate = data[0].as_of;
-  const sameDay = data.filter((row) => row.as_of === newestDate);
-  const override = sameDay.find((row) => row.user_id !== null);
-  const chosen = override ?? sameDay[0];
-
-  try {
-    const snapshot = classify(toExchangeRate(chosen as ExchangeRateRow), asOf);
-    return { ...snapshot, isUserOverride: override !== undefined };
-  } catch {
-    // A corrupt row must not take the page down; the cold-start rate is honest
-    // about being a fallback.
-    return fallbackSnapshot();
-  }
-});
+    try {
+      return {
+        rate: toExchangeRate(chosen as ExchangeRateRow),
+        isUserOverride: override !== undefined,
+      };
+    } catch {
+      // A corrupt row must not take the page down; the cold-start rate is honest
+      // about being a fallback.
+      return null;
+    }
+  },
+);
 
 /**
  * Every rate from `since` onward, as a `RateTable`.
@@ -180,15 +191,18 @@ export async function loadRateTable(
   { since }: { since: Date },
 ): Promise<RateTable> {
   if (!isSupabaseConfigured()) return new RateTable([DEFAULT_RATE]);
+  return loadRateTableCached(since.toISOString().slice(0, 10));
+}
 
-  const supabase = await createClient();
+const loadRateTableCached = cache(async (sinceDate: string): Promise<RateTable> => {
+  const supabase = await getServerClient();
 
   const { data, error } = await supabase
     .from("exchange_rates")
     .select("rate, base_currency, quote_currency, as_of, source, user_id")
     .eq("base_currency", "USD")
     .eq("quote_currency", "KHR")
-    .gte("as_of", since.toISOString().slice(0, 10))
+    .gte("as_of", sinceDate)
     .order("as_of", { ascending: true });
 
   if (error || !data || data.length === 0) return new RateTable([DEFAULT_RATE]);
@@ -205,7 +219,7 @@ export async function loadRateTable(
   // RateTable sorts and resolves duplicates by recency, so a user override
   // loaded after the global row for the same day wins.
   return rates.length > 0 ? new RateTable(rates) : new RateTable([DEFAULT_RATE]);
-}
+});
 
 /** How to describe a snapshot in the UI, in a few words. */
 export function describeFreshness(snapshot: RateSnapshot): string {
@@ -236,10 +250,10 @@ export interface RateHistoryEntry {
  * converting at that, and a history that showed only the mid-market line would not
  * match any of their own numbers.
  */
-export async function listRateHistory(days = 14): Promise<RateHistoryEntry[]> {
+export const listRateHistory = cache(async (days = 14): Promise<RateHistoryEntry[]> => {
   if (!isSupabaseConfigured()) return [];
 
-  const supabase = await createClient();
+  const supabase = await getServerClient();
 
   const { data, error } = await supabase
     .from("exchange_rate_history")
@@ -271,4 +285,4 @@ export async function listRateHistory(days = 14): Promise<RateHistoryEntry[]> {
   }
 
   return entries;
-}
+});

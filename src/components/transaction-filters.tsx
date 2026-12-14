@@ -2,7 +2,7 @@
 
 import { Search, X } from "@/components/app-icon";
 import { useRouter } from "next/navigation";
-import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 
 import type { AccountBalance, Category } from "@/lib/domain/types";
 import { activityHref, type ActivityParams } from "@/lib/activity-url";
@@ -24,7 +24,7 @@ import { categoryLabel, groupedCategories } from "@/lib/domain/categories";
  */
 
 /** Long enough to skip mid-word keystrokes, short enough to feel immediate. */
-const SEARCH_PAUSE_MS = 350;
+const SEARCH_PAUSE_MS = 220;
 
 const TYPE_CHIPS = [
   { value: "", label: "All" },
@@ -45,11 +45,20 @@ export function TransactionFilters({
   selected: ActivityParams;
 }) {
   const router = useRouter();
+  const [prevQuery, setPrevQuery] = useState(selected.q ?? "");
   const [search, setSearch] = useState(selected.q ?? "");
   const [pending, startTransition] = useTransition();
   const [optimistic, select] = useOptimistic<Record<string, string | undefined>, Record<string, string | undefined>>(
     { ...selected, month }, (current, patch) => ({ ...current, ...patch }),
   );
+  const categoryGroups = useMemo(() => groupedCategories(categories), [categories]);
+
+  // Keep the search input aligned when the URL changes externally (back/forward or clear links).
+  const incomingQuery = selected.q ?? "";
+  if (prevQuery !== incomingQuery) {
+    setPrevQuery(incomingQuery);
+    setSearch(incomingQuery);
+  }
 
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -144,7 +153,7 @@ export function TransactionFilters({
         >
           <option value="">All categories</option>
           <option value="none">Uncategorised</option>
-          {groupedCategories(categories).map((group) => (
+          {categoryGroups.map((group) => (
             <optgroup key={group.name} label={group.name}>
               {group.categories.map((category) => (
                 <option key={category.id} value={category.id}>
@@ -159,7 +168,7 @@ export function TransactionFilters({
           value={optimistic.account ?? ""}
           onChange={(event) => go({ account: event.target.value || undefined })}
           aria-label="Filter by account"
-          className="filter-chip pr-3"
+          className={optimistic.account ? "filter-chip bg-brand text-on-action pr-3" : "filter-chip pr-3"}
         >
           <option value="">All accounts</option>
           {accounts.map((account) => (

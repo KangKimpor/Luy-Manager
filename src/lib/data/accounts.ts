@@ -79,7 +79,7 @@ export const listMainAccountIds = cache(async (): Promise<string[]> => {
 });
 
 /** A single account for editing, or null when it does not exist for this user. */
-export async function getAccount(id: string): Promise<Account | null> {
+export const getAccount = cache(async (id: string): Promise<Account | null> => {
   const context = await dataContext();
   if (!context) return null;
 
@@ -95,10 +95,10 @@ export async function getAccount(id: string): Promise<Account | null> {
   if (!row) return null;
 
   return toAccount(row);
-}
+});
 
 /** A lookup keyed by account id, for rendering transaction rows. */
-export async function accountLookup(): Promise<Record<string, AccountBalance>> {
+export const accountLookup = cache(async (): Promise<Record<string, AccountBalance>> => {
   const accounts = await listAccountBalances();
   return Object.fromEntries(accounts.map((account) => [account.accountId, account]));
-}
+});

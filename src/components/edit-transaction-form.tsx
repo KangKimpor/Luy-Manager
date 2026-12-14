@@ -2,7 +2,7 @@
 
 import { Check, Trash2 } from "@/components/app-icon";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import {
   AmountDisplay,
@@ -157,17 +157,20 @@ export function EditTransactionForm({
 
   const canSave = pending === null && amount.minor > 0 && accountId !== "" && isCalendarDate(date);
 
-  function press(key: KeypadKey) {
-    setError(null);
-    setConfirmDelete(false);
-    if (pristine) {
-      setPristine(false);
-      // Backspace on a selection clears it; any other key starts the new figure.
-      setRaw(key === "del" ? "" : pressAmountKey("", key, currency));
-      return;
-    }
-    setRaw((current) => pressAmountKey(current, key, currency));
-  }
+  const press = useCallback(
+    (key: KeypadKey) => {
+      setError(null);
+      setConfirmDelete(false);
+      if (pristine) {
+        setPristine(false);
+        // Backspace on a selection clears it; any other key starts the new figure.
+        setRaw(key === "del" ? "" : pressAmountKey("", key, currency));
+        return;
+      }
+      setRaw((current) => pressAmountKey(current, key, currency));
+    },
+    [currency, pristine],
+  );
 
   function changeType(next: EditableType) {
     if (next === type) return;

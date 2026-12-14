@@ -39,20 +39,23 @@ export default async function TransactionsPage({ searchParams }: {
   };
   const transactionsPromise = listTransactionsInRange(period.from, period.to);
   const deletedPromise = params.deleted ? listDeletedTransactions(50, { from: period.from, to: period.to }) : Promise.resolve([]);
-  const merchantsPromise = Promise.all([transactionsPromise, deletedPromise]).then(([txs, del]) => {
+  // Filter before resolving merchants so a narrow view does not fetch unused merchant rows.
+  const filteredPromise = transactionsPromise.then((txs) => filterActivity(txs, params));
+  const filteredDeletedPromise = deletedPromise.then((del) => filterActivity(del, params));
+  const merchantsPromise = Promise.all([filteredPromise, filteredDeletedPromise]).then(([txs, del]) => {
     const ids = [...txs, ...del].flatMap(transaction => transaction.merchantId ? [transaction.merchantId] : []);
     return ids.length > 0 ? merchantLookup(ids) : Promise.resolve({} as Record<string, Merchant>);
   });
-  const [transactions, accounts, categories, settings, currency, { rate }, deleted, merchants] = await Promise.all([
-    transactionsPromise, listAccountBalances(), listCategories(), getSettings(),
+  // Week-start preference only affects the calendar grid; skip the settings query on daily view.
+  const settingsPromise = view === "calendar" ? getSettings() : Promise.resolve(null);
+  const [transactions, filtered, filteredDeleted, accounts, categories, settings, currency, { rate }, deleted, merchants] = await Promise.all([
+    transactionsPromise, filteredPromise, filteredDeletedPromise, listAccountBalances(), listCategories(), settingsPromise,
     readDisplayCurrency(), loadUsdKhrRate(), deletedPromise, merchantsPromise,
   ]);
   const lookup = Object.fromEntries(accounts.map(account => [account.accountId, account]));
   // Arriving from the Accounts list: say which account this is, with a way back out.
   const selectedAccount = params.account ? lookup[params.account] : undefined;
   const categoryMap = Object.fromEntries(categories.map(category => [category.id, category]));
-  const filtered = filterActivity(transactions, params);
-  const filteredDeleted = filterActivity(deleted, params);
   const days = activityDays(filtered, currency, rate);
   // A transfer is one entry even though it is two ledger rows. `activityDays`
   // collapses each pair, so count what the list actually shows.

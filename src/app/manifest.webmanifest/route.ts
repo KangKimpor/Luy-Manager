@@ -16,6 +16,8 @@ export function GET() {
       // Without an explicit id, the id defaults to start_url and a later change
       // to start_url would make Android treat it as a different app on update.
       id: "/",
+      lang: "en",
+      dir: "ltr",
       name: "Luy Manager: Cambodia Personal Finance",
       short_name: "Luy Manager",
       description:
@@ -23,6 +25,12 @@ export function GET() {
       start_url: "/",
       scope: "/",
       display: "standalone",
+      display_override: ["standalone", "minimal-ui"],
+      launch_handler: {
+        // Focus the running PWA window instead of opening duplicate instances
+        // when the user taps the app icon or a shortcut.
+        client_mode: ["focus-existing", "auto"],
+      },
       orientation: "portrait",
       // Kept in step with --color-surface-muted and --color-brand in globals.css,
       // and with the themeColor in layout.tsx. These drifted once already when the
@@ -68,12 +76,22 @@ export function GET() {
           short_name: "Add",
           url: "/add",
         },
+        {
+          name: "Recent activity",
+          short_name: "Activity",
+          url: "/transactions",
+        },
+        {
+          name: "Monthly insights",
+          short_name: "Insights",
+          url: "/reports",
+        },
       ],
     },
     {
       headers: {
         "Content-Type": "application/manifest+json",
-        "Cache-Control": "public, max-age=0, must-revalidate",
+        "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
       },
     },
   );

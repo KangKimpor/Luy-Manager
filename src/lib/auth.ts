@@ -37,6 +37,15 @@ export function isDemoMode(): boolean {
 }
 
 /**
+ * Request-scoped Supabase server client.
+ *
+ * Shared across `getUser`, `dataContext`, and rate reads so one SSR render or
+ * server action reads `cookies()` and constructs the SSR client once instead of
+ * once per layer.
+ */
+export const getServerClient = cache(() => createClient());
+
+/**
  * The signed-in user, or null.
  *
  * Wrapped in React's `cache` so the several server components that need the user
@@ -52,7 +61,7 @@ export function isDemoMode(): boolean {
 export const getUser = cache(async (): Promise<AuthUser | null> => {
   if (isDemoMode()) return null;
 
-  const supabase = await createClient();
+  const supabase = await getServerClient();
   const { data, error } = await supabase.auth.getClaims();
 
   const claims = data?.claims;

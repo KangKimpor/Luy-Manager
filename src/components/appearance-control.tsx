@@ -15,9 +15,16 @@ const APPEARANCE_OPTIONS: readonly { value: Appearance; label: string }[] = [
 /**
  * Switches the app's light/dark appearance preference.
  *
- * Optimistic so the sliding thumb moves immediately while the server action
- * persists the cookie and re-renders `<html data-theme="...">`.
+ * Updates `<html data-theme>` and the sliding thumb on frame 1 while the server
+ * action persists the cookie, rolling back both if the save fails.
  */
+function applyDocumentTheme(appearance: Appearance) {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (appearance === "system") delete root.dataset.theme;
+  else root.dataset.theme = appearance;
+}
+
 export function AppearanceControl({
   current,
   className,
@@ -32,12 +39,16 @@ export function AppearanceControl({
   function choose(appearance: Appearance) {
     if (appearance === optimistic || isPending) return;
 
+    const previous = optimistic;
+    applyDocumentTheme(appearance);
+
     startTransition(async () => {
       setOptimistic(appearance);
       setError(false);
       try {
         await setAppearance(appearance);
       } catch {
+        applyDocumentTheme(previous);
         setError(true);
       }
     });

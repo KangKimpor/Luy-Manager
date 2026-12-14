@@ -1,7 +1,7 @@
 "use client";
 
 import { Check } from "@/components/app-icon";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import {
   AmountDisplay,
@@ -200,12 +200,26 @@ export function QuickAddForm({
     [amount, otherCurrency, rate],
   );
 
-  const habit = habits.find((h) => h.type === type && h.amount.currency === currency && h.amount.minor === amount.minor);
+  const accountById = useMemo(
+    () => new Map(accounts.map((account) => [account.accountId, account])),
+    [accounts],
+  );
+  const habit = useMemo(
+    () => habits.find((h) => h.type === type && h.amount.currency === currency && h.amount.minor === amount.minor),
+    [habits, type, currency, amount.minor],
+  );
   const resolvedNote = note ?? habit?.note ?? "";
-  const suggestedCategoryId = note === null && habit ? habit.categoryId : resolveCategory(relevantCategories, resolvedNote)?.id;
-  const resolvedCategoryId = categoryId === undefined
-    ? relevantCategories.find((category) => category.id === suggestedCategoryId)?.id ?? null
-    : relevantCategories.some((category) => category.id === categoryId) ? categoryId : null;
+  const suggestedCategoryId = useMemo(
+    () => (note === null && habit ? habit.categoryId : resolveCategory(relevantCategories, resolvedNote)?.id),
+    [note, habit, relevantCategories, resolvedNote],
+  );
+  const resolvedCategoryId = useMemo(
+    () =>
+      categoryId === undefined
+        ? relevantCategories.find((category) => category.id === suggestedCategoryId)?.id ?? null
+        : relevantCategories.some((category) => category.id === categoryId) ? categoryId : null,
+    [categoryId, relevantCategories, suggestedCategoryId],
+  );
 
   const accountChoices = useMemo(
     () => rankedAccounts.map(accountChoiceOf),
@@ -240,20 +254,37 @@ export function QuickAddForm({
 
   const canSave = !readOnly && amount.minor > 0 && accountId !== "" && isCalendarDate(date) && !ratePending && !dateError;
 
-  function press(key: KeypadKey) {
-    setSaved(null);
-    setError(null);
-    setRaw((current) => pressAmountKey(current, key, currency));
-  }
+  const press = useCallback(
+    (key: KeypadKey) => {
+      setSaved(null);
+      setError(null);
+      setRaw((current) => pressAmountKey(current, key, currency));
+    },
+    [currency],
+  );
 
-  function selectAccount(next: AccountBalance) {
+  const selectAccount = useCallback((next: AccountBalance) => {
     setAccountChosen(true);
     setSaved(null);
     setError(null);
     setAccountId(next.accountId);
     setCurrency(next.currency);
     setRaw((current) => truncateForCurrency(current, next.currency));
-  }
+  }, []);
+
+  const handleSelectAccountId = useCallback(
+    (id: string | null) => {
+      if (!id) return;
+      const picked = accountById.get(id);
+      if (picked) selectAccount(picked);
+    },
+    [accountById, selectAccount],
+  );
+
+  const handleSelectCategoryId = useCallback((id: string | null) => {
+    setSaved(null);
+    setCategoryId(id);
+  }, []);
 
   async function handleSave() {
     if (!canSave || pending) return;
@@ -323,7 +354,7 @@ export function QuickAddForm({
               {CURRENCIES.map((code) => {
                 // The wallet this person uses most in that currency, not merely the first one made.
                 const target = code === currency
-                  ? accounts.find((account) => account.accountId === accountId)
+                  ? accountById.get(accountId)
                   : rankedAccounts.find((account) => account.currency === code);
                 return (
                   <button
@@ -354,10 +385,7 @@ export function QuickAddForm({
           leadingCaption={type === "income" ? "Into" : "From"}
           rowOptions={accountChoices}
           selectedId={accountId}
-          onSelect={(id) => {
-            const picked = accounts.find((item) => item.accountId === id);
-            if (picked) selectAccount(picked);
-          }}
+          onSelect={handleSelectAccountId}
           triggerLabel="All accounts"
           searchLabel="Search accounts"
           mainIds={mainIds}
@@ -372,10 +400,7 @@ export function QuickAddForm({
           selectedId={resolvedCategoryId}
           allowClear
           clearLabel="Clear category"
-          onSelect={(id) => {
-            setSaved(null);
-            setCategoryId(id);
-          }}
+          onSelect={handleSelectCategoryId}
           triggerLabel="All categories"
           searchLabel="Search categories"
         />

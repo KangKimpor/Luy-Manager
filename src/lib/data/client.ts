@@ -18,8 +18,7 @@ import { cache } from "react";
 
 import type { Row } from "./mappers";
 
-import { getUser, isDemoMode } from "@/lib/auth";
-import { createClient } from "@/lib/supabase/server";
+import { getServerClient, getUser, isDemoMode } from "@/lib/auth";
 import { assertLedgerPrecision } from "./precision";
 
 export class DataError extends Error {
@@ -76,7 +75,7 @@ export type { Row };
 export const dataContext = cache(async (): Promise<DataContext | null> => {
   if (isDemoMode()) return null;
 
-  const [user, supabase] = await Promise.all([getUser(), createClient()]);
+  const [user, supabase] = await Promise.all([getUser(), getServerClient()]);
   if (!user) return null;
 
   await assertLedgerPrecision(supabase);

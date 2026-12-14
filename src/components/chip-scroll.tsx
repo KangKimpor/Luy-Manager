@@ -17,6 +17,11 @@ export function ChipScroll({
 }: ComponentPropsWithoutRef<"div">) {
   const ref = useRef<HTMLDivElement>(null);
   const suppressClickRef = useRef(false);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    cleanupDragRef.current?.();
+  }, []);
 
   useEffect(() => {
     const el = ref.current;
@@ -77,8 +82,11 @@ export function ChipScroll({
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", finishPointer);
       window.removeEventListener("pointercancel", finishPointer);
+      if (cleanupDragRef.current === finishPointer) cleanupDragRef.current = null;
     }
 
+    cleanupDragRef.current?.();
+    cleanupDragRef.current = finishPointer;
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", finishPointer);
     window.addEventListener("pointercancel", finishPointer);

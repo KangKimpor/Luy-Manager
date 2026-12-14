@@ -54,8 +54,14 @@ function resolveTitle(pathname: string): { title: string; isRoot: boolean } | nu
 export function SiteHeader() {
   const pathname = usePathname();
   const router = useRouter();
+  const [prevPathname, setPrevPathname] = useState(pathname);
   const [scrolled, setScrolled] = useState(false);
   const titleRef = useRef<HTMLDivElement>(null);
+
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    if (scrolled) setScrolled(false);
+  }
 
   const resolved = resolveTitle(pathname);
   const compact = resolved !== null && isFormRoute(pathname);
@@ -63,19 +69,44 @@ export function SiteHeader() {
   useEffect(() => {
     if (!resolved || compact) return;
 
+    const target = titleRef.current;
+    // IntersectionObserver avoids running getBoundingClientRect() on every scroll frame.
+    if (target && typeof IntersectionObserver !== "undefined") {
+      const observer = new IntersectionObserver(
+        ([entry]) => {
+          if (entry) setScrolled(!entry.isIntersecting && entry.boundingClientRect.bottom <= 52);
+        },
+        { rootMargin: "-52px 0px 0px 0px", threshold: 0 },
+      );
+      observer.observe(target);
+      return () => observer.disconnect();
+    }
+
+    let rafId = 0;
     function updateFromScroll() {
-      const target = titleRef.current;
-      if (!target) {
+      const node = titleRef.current;
+      if (!node) {
         setScrolled(window.scrollY > 36);
         return;
       }
-      const rect = target.getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
       setScrolled(rect.bottom <= 52);
     }
 
+    function onScroll() {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        updateFromScroll();
+      });
+    }
+
     updateFromScroll();
-    window.addEventListener("scroll", updateFromScroll, { passive: true });
-    return () => window.removeEventListener("scroll", updateFromScroll);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, [pathname, resolved, compact]);
 
   if (!resolved) return null;

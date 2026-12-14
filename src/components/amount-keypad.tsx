@@ -1,7 +1,7 @@
 "use client";
 
 import { Clipboard, Delete } from "@/components/app-icon";
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { type CurrencyCode, formatMoney, parseAmount, zero, type Money } from "@/lib/money";
 import { CURRENCY_META } from "@/lib/money";
@@ -258,59 +258,70 @@ export function AmountDisplay({
   );
 }
 
-export function AmountKeypad({
-  currency,
-  raw = "",
-  onPress,
-}: {
-  currency: CurrencyCode;
-  raw?: string;
-  onPress: (key: KeypadKey) => void;
-}) {
-  const decimalDisabled = CURRENCY_META[currency].decimals === 0;
-  const tripleZeroDisabled = raw.includes(".");
-  const bottomKeys = currency === "KHR" ? KHR_BOTTOM_KEYS : USD_BOTTOM_KEYS;
+/**
+ * Memoised against decimal-point presence rather than raw string equality:
+ * typing digits does not change any key state, so the 13-key grid skips
+ * re-rendering on every keypress.
+ */
+export const AmountKeypad = memo(
+  function AmountKeypad({
+    currency,
+    raw = "",
+    onPress,
+  }: {
+    currency: CurrencyCode;
+    raw?: string;
+    onPress: (key: KeypadKey) => void;
+  }) {
+    const decimalDisabled = CURRENCY_META[currency].decimals === 0;
+    const tripleZeroDisabled = raw.includes(".");
+    const bottomKeys = currency === "KHR" ? KHR_BOTTOM_KEYS : USD_BOTTOM_KEYS;
 
-  function renderKey(key: KeypadKey) {
-    const disabled =
-      (key === "." && decimalDisabled) ||
-      (key === "000" && tripleZeroDisabled);
-    const isBack = key === "del";
+    function renderKey(key: KeypadKey) {
+      const disabled =
+        (key === "." && decimalDisabled) ||
+        (key === "000" && tripleZeroDisabled);
+      const isBack = key === "del";
+
+      return (
+        <button
+          key={key}
+          type="button"
+          onClick={() => onPress(key)}
+          aria-label={isBack ? "Delete last digit" : key}
+          disabled={disabled}
+          className={cn(
+            "key-btn",
+            isBack && "is-back text-ink-muted hover:text-ink",
+            (key === "." || key === "000") && "is-aux",
+            key === "000" && "text-xl",
+            disabled && "opacity-30",
+          )}
+        >
+          {isBack ? <Delete size={22} aria-hidden="true" /> : key}
+        </button>
+      );
+    }
 
     return (
-      <button
-        key={key}
-        type="button"
-        onClick={() => onPress(key)}
-        aria-label={isBack ? "Delete last digit" : key}
-        disabled={disabled}
-        className={cn(
-          "key-btn",
-          isBack && "is-back text-ink-muted hover:text-ink",
-          (key === "." || key === "000") && "is-aux",
-          key === "000" && "text-xl",
-          disabled && "opacity-30",
-        )}
-      >
-        {isBack ? <Delete size={22} aria-hidden="true" /> : key}
-      </button>
+      <div className="add-keypad-grid" role="group" aria-label="Amount keypad">
+        <div className="grid grid-cols-3 gap-2">
+          {ROW_1_KEYS.map((key) => renderKey(key))}
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {ROW_2_KEYS.map((key) => renderKey(key))}
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {ROW_3_KEYS.map((key) => renderKey(key))}
+        </div>
+        <div className={cn("grid gap-2", currency === "KHR" ? "grid-cols-4" : "grid-cols-3")}>
+          {bottomKeys.map((key) => renderKey(key))}
+        </div>
+      </div>
     );
-  }
-
-  return (
-    <div className="add-keypad-grid" role="group" aria-label="Amount keypad">
-      <div className="grid grid-cols-3 gap-2">
-        {ROW_1_KEYS.map((key) => renderKey(key))}
-      </div>
-      <div className="grid grid-cols-3 gap-2">
-        {ROW_2_KEYS.map((key) => renderKey(key))}
-      </div>
-      <div className="grid grid-cols-3 gap-2">
-        {ROW_3_KEYS.map((key) => renderKey(key))}
-      </div>
-      <div className={cn("grid gap-2", currency === "KHR" ? "grid-cols-4" : "grid-cols-3")}>
-        {bottomKeys.map((key) => renderKey(key))}
-      </div>
-    </div>
-  );
-}
+  },
+  (prev, next) =>
+    prev.currency === next.currency &&
+    (prev.raw ?? "").includes(".") === (next.raw ?? "").includes(".") &&
+    prev.onPress === next.onPress,
+);

@@ -176,42 +176,54 @@ export async function createTransaction(
 
     const transactionId = (data as { id: string }).id;
 
-    // Tenders and splits are children of the row above, so they can only be
-    // written once it has an id.
-    if (parsed.data.tenders && parsed.data.tenders.length > 0) {
-      const tenderRows = parsed.data.tenders.map((t) => {
-        const tender = parseMoney(t.amount, t.currency);
-        return {
-          transaction_id: transactionId,
-          // Left null on purpose. A tender naming an account would have to debit
-          // it, and the account_balances view sums transactions only, so pointing
-          // at an account here would show money leaving a balance that never
-          // moved. These rows record the denominations, not a second debit.
-          account_id: null,
-          amount: signedLike(tender, row.amount).minor,
-          currency: t.currency,
-        };
-      });
+    // Tenders and splits are independent children of the parent transaction, so
+    // when both are present they can write in parallel once the parent id exists.
+    const hasTenders = Boolean(parsed.data.tenders && parsed.data.tenders.length > 0);
+    const hasSplits = Boolean(parsed.data.splits && parsed.data.splits.length > 0);
 
-      const { error: tenderError } = await context.supabase
-        .from("transaction_tenders")
-        .insert(tenderRows);
+    if (hasTenders || hasSplits) {
+      const [tenderFailure, splitResult] = await Promise.all([
+        hasTenders
+          ? (async (): Promise<string | null> => {
+              const tenderRows = parsed.data.tenders!.map((t) => {
+                const tender = parseMoney(t.amount, t.currency);
+                return {
+                  transaction_id: transactionId,
+                  // Left null on purpose. A tender naming an account would have to debit
+                  // it, and the account_balances view sums transactions only, so pointing
+                  // at an account here would show money leaving a balance that never
+                  // moved. These rows record the denominations, not a second debit.
+                  account_id: null,
+                  amount: signedLike(tender, row.amount).minor,
+                  currency: t.currency,
+                };
+              });
 
-      if (tenderError) {
+              const { error: tenderError } = await context.supabase
+                .from("transaction_tenders")
+                .insert(tenderRows);
+
+              return tenderError
+                ? `Could not save the payment breakdown: ${tenderError.message}`
+                : null;
+            })()
+          : Promise.resolve(null),
+        hasSplits
+          ? insertSplits(
+              context.supabase,
+              transactionId,
+              money(row.amount, row.currency),
+              parsed.data.splits!,
+            )
+          : Promise.resolve<ActionResult<undefined>>({ ok: true, data: undefined }),
+      ]);
+
+      if (tenderFailure) {
         // The parent is already in. Removing it keeps the ledger consistent rather
         // than leaving a transaction whose breakdown silently failed to save.
         await context.supabase.from("transactions").delete().eq("id", transactionId);
-        return { ok: false, error: `Could not save the payment breakdown: ${tenderError.message}` };
+        return { ok: false, error: tenderFailure };
       }
-    }
-
-    if (parsed.data.splits && parsed.data.splits.length > 0) {
-      const splitResult = await insertSplits(
-        context.supabase,
-        transactionId,
-        money(row.amount, row.currency),
-        parsed.data.splits,
-      );
       if (!splitResult.ok) {
         await context.supabase.from("transactions").delete().eq("id", transactionId);
         return splitResult;
