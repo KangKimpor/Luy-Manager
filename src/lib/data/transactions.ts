@@ -326,7 +326,7 @@ export async function listImportCandidates(from: Date, to: Date): Promise<Import
 
   const { data, error } = await context.supabase
     .from("transactions")
-    .select("id, account_id, amount, occurred_at, notes")
+    .select("id, account_id, amount, occurred_at, notes, created_via")
     .eq("user_id", context.userId)
     .is("deleted_at", null)
     .gte("occurred_at", from.toISOString())
@@ -343,6 +343,7 @@ export async function listImportCandidates(from: Date, to: Date): Promise<Import
           amount: Number(row.amount),
           occurredAt: row.occurred_at,
           notes: typeof row.notes === "string" ? row.notes : null,
+          createdVia: typeof row.created_via === "string" ? row.created_via : undefined,
         }]
       : [],
   );

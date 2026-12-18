@@ -87,7 +87,7 @@ describe("extractScreenshot", () => {
     mocks.read.mockResolvedValue([]);
     expect(await extractScreenshot(form("text"))).toEqual({ ok: false, error: "Choose a screenshot image." });
     expect(await extractScreenshot(form(new File(["x"], "a.txt", { type: "text/plain" })))).toEqual({ ok: false, error: "Choose a screenshot image." });
-    expect(await extractScreenshot(form(new File([new Uint8Array(1_500_001)], "big.jpg", { type: "image/jpeg" }))))
+    expect(await extractScreenshot(form(new File([new Uint8Array(900_001)], "big.jpg", { type: "image/jpeg" }))))
       .toEqual({ ok: false, error: "That screenshot is too large. Try a smaller one." });
     mocks.configured.mockReturnValue(false);
     expect(await extractScreenshot(form(jpeg()))).toEqual({ ok: false, error: "Screenshot import is not set up on this server." });
@@ -109,6 +109,15 @@ describe("prepareImport", () => {
     const [from, to] = mocks.candidates.mock.calls[0];
     expect(from.toISOString() < "2026-12-17T00:00:00.000Z").toBe(true);
     expect(to.toISOString() > "2026-12-17T23:59:00.000Z").toBe(true);
+  });
+
+  test("an impossible or far-off date fails its own row, not the batch, and does not widen the ledger window", async () => {
+    const result = await prepareImport([line, { ...line, date: "2026-13-01" }, { ...line, date: "2016-12-17", counterparty: "OLD" }]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.drafts[1].problem).toBe("The date or time on this line could not be read.");
+    const [from] = mocks.candidates.mock.calls[0];
+    expect(from.toISOString() > "2026-12-01T00:00:00.000Z").toBe(true);
   });
 
   test("refuses malformed lines and too many of them", async () => {
@@ -173,6 +182,12 @@ describe("saveImport", () => {
   test("a database without the bank number column still saves", async () => {
     respond = (call) => (call.table === "accounts" ? { error: { message: "column does not exist", code: "42703" } } : undefined);
     expect(await saveImport([entry])).toEqual({ ok: true, data: { created: 1 } });
+  });
+
+  test("saved entries stay saved when the numbers cannot be remembered", async () => {
+    mocks.numbers.mockRejectedValue(new Error("Could not load your bank account numbers."));
+    expect(await saveImport([entry])).toEqual({ ok: true, data: { created: 1 } });
+    expect(mocks.refresh).toHaveBeenCalledWith("/transactions");
   });
 
   test("an insert failure is reported and nothing is remembered", async () => {

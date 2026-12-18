@@ -168,6 +168,18 @@ describe("buildImportDrafts", () => {
       expect(draft).toMatchObject({ duplicate: true, include: false });
     });
 
+    test("a second payer in the same minute is not hidden by the first payer's imported entry", () => {
+      const sao = line({ direction: "received", counterparty: "SAO MONYRAKSMEY", amount: "7.15", accountNumber: "004183366" });
+      const mak = entry({ accountId: "usd2", amount: 715, notes: "From MAK SOKVISAL", createdVia: "screenshot" });
+      const [draft] = buildImportDrafts([sao], context({ ledger: [mak] }));
+      expect(draft).toMatchObject({ duplicate: false, include: true });
+    });
+
+    test("a hand-typed entry in the window still counts, whatever its note", () => {
+      const [draft] = buildImportDrafts([line()], context({ ledger: [entry({ notes: "dinner", createdVia: "web" })] }));
+      expect(draft.duplicate).toBe(true);
+    });
+
     test("or later the same day with the same note", () => {
       const [draft] = buildImportDrafts([line()], context({ ledger: [entry({ occurredAt: "2026-12-17T15:30:00.000Z", notes: "Puradak Chicken" })] }));
       expect(draft.duplicate).toBe(true);

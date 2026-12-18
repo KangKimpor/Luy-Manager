@@ -12,6 +12,12 @@ import { CURRENCY_META, type CurrencyCode, type Money, parseAmount } from "@/lib
 import { resolveCategory } from "./categories";
 import type { AccountBalance, Category, EntryHabitLine } from "./types";
 
+/**
+ * The most one screenshot may weigh on its way to the server. A server action
+ * takes 1 MB by default, and the multipart wrapper needs some of that.
+ */
+export const SCREENSHOT_MAX_BYTES = 900_000;
+
 /** An existing ledger entry a screenshot line might repeat. */
 export interface ImportCandidate {
   id: string;
@@ -20,6 +26,8 @@ export interface ImportCandidate {
   amount: number;
   occurredAt: string;
   notes: string | null;
+  /** How the entry was made: "screenshot" for an earlier import. */
+  createdVia?: string;
 }
 
 /** One transaction as the model read it off a screenshot. Every field is still text. */
@@ -164,7 +172,12 @@ function isInLedger(
   return ctx.ledger.some((entry) => {
     if (entry.accountId !== accountId || entry.amount !== signedMinor) return false;
     const at = new Date(entry.occurredAt);
-    if (Math.abs(at.getTime() - occurredAt.getTime()) <= DUPLICATE_WINDOW_MS) return true;
+    if (Math.abs(at.getTime() - occurredAt.getTime()) <= DUPLICATE_WINDOW_MS) {
+      // An earlier import names its payer exactly, so a different name there is
+      // a different person paying the same amount. A hand-typed note proves nothing.
+      const otherPayer = entry.createdVia === "screenshot" && entry.notes !== null && normalizeNote(entry.notes) !== note;
+      return !otherPayer;
+    }
     return calendarDate(at, ctx.timezone) === day && entry.notes !== null && normalizeNote(entry.notes) === note;
   });
 }

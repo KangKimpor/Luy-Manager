@@ -10,7 +10,7 @@ import { listAccountBankNumbers, listActiveAccountBalances, listMainAccountIds }
 import { dataContext } from "@/lib/data/client";
 import { getProfile, listCategories } from "@/lib/data/reference";
 import { listEntryHabitLines, listImportCandidates } from "@/lib/data/transactions";
-import { buildImportDrafts, type ExtractedLine, type ImportContext, type ImportDraft } from "@/lib/domain/screenshot-import";
+import { buildImportDrafts, SCREENSHOT_MAX_BYTES, type ExtractedLine, type ImportContext, type ImportDraft } from "@/lib/domain/screenshot-import";
 import { buildTransaction } from "@/lib/domain/transactions";
 import type { Category } from "@/lib/domain/types";
 import type { ExchangeRate } from "@/lib/money";
@@ -31,8 +31,9 @@ import type { ActionResult } from "./transactions";
 
 /** ABA prints Cambodian local time, whatever the user's own setting. */
 const BANK_TIMEZONE = "Asia/Phnom_Penh";
-const MAX_IMAGE_BYTES = 1_500_000;
 const MAX_LINES = 200;
+/** How far back a screenshot's dates are checked against the ledger. */
+const MAX_LOOKBACK_DAYS = 120;
 const DAY_MS = 86_400_000;
 
 function failed(error: unknown): ActionResult<never> {
@@ -51,7 +52,7 @@ export async function extractScreenshot(form: FormData): Promise<ActionResult<{ 
 
     const file = form.get("image");
     if (!(file instanceof File) || !file.type.startsWith("image/")) return { ok: false, error: "Choose a screenshot image." };
-    if (file.size > MAX_IMAGE_BYTES) return { ok: false, error: "That screenshot is too large. Try a smaller one." };
+    if (file.size > SCREENSHOT_MAX_BYTES) return { ok: false, error: "That screenshot is too large. Try a smaller one." };
 
     const categories = await listCategories();
     const lines = await readTransactionScreenshot(
@@ -68,6 +69,22 @@ export async function extractScreenshot(form: FormData): Promise<ActionResult<{ 
   }
 }
 
+/**
+ * The stretch of ledger a batch could repeat: its real dates, a day either side
+ * for timezone edges. A misread date (month 13, a year long gone) gets its own
+ * problem on its row; it must not throw here or stretch the query over years.
+ */
+function ledgerWindow(dates: readonly string[], now: Date): { from: Date; to: Date } | null {
+  const earliest = now.getTime() - MAX_LOOKBACK_DAYS * DAY_MS;
+  const times = dates
+    .map((date) => ({ date, time: Date.parse(`${date}T00:00:00Z`) }))
+    .filter(({ date, time }) => Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date)
+    .map(({ time }) => time)
+    .filter((time) => time >= earliest && time <= now.getTime() + DAY_MS);
+  if (times.length === 0) return null;
+  return { from: new Date(Math.min(...times) - 2 * DAY_MS), to: new Date(Math.max(...times) + 2 * DAY_MS) };
+}
+
 const linesSchema = z.array(extractedLineSchema).max(MAX_LINES, "That is more lines than one import takes.");
 
 /** Turn read lines into the review list. Writes nothing. */
@@ -78,10 +95,8 @@ export async function prepareImport(lines: ExtractedLine[]): Promise<ActionResul
     if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
     if (parsed.data.length === 0) return { ok: true, data: { drafts: [] } };
 
-    const dates = parsed.data.map((line) => line.date).sort();
-    // A day either side covers timezone edges and entries typed at a different time.
-    const from = new Date(Date.parse(`${dates[0]}T00:00:00Z`) - 2 * DAY_MS);
-    const to = new Date(Date.parse(`${dates[dates.length - 1]}T00:00:00Z`) + 2 * DAY_MS);
+    const now = new Date();
+    const range = ledgerWindow(parsed.data.map((line) => line.date), now);
 
     const [accounts, bankNumbers, mainAccountIds, history, categories, ledger] = await Promise.all([
       listActiveAccountBalances(),
@@ -89,11 +104,11 @@ export async function prepareImport(lines: ExtractedLine[]): Promise<ActionResul
       listMainAccountIds(),
       listEntryHabitLines(200),
       listCategories(),
-      listImportCandidates(from, to),
+      range ? listImportCandidates(range.from, range.to) : Promise.resolve([]),
     ]);
 
     const drafts = buildImportDrafts(parsed.data, {
-      accounts, bankNumbers, mainAccountIds, history, categories, ledger, timezone: BANK_TIMEZONE, now: new Date(),
+      accounts, bankNumbers, mainAccountIds, history, categories, ledger, timezone: BANK_TIMEZONE, now,
     });
     return { ok: true, data: { drafts } };
   } catch (error) {
@@ -205,6 +220,18 @@ export async function saveImport(entries: ImportEntry[]): Promise<ActionResult<{
  * another account) only means the next import asks again.
  */
 async function rememberBankNumbers(
+  supabase: NonNullable<Awaited<ReturnType<typeof dataContext>>>["supabase"],
+  userId: string,
+  entries: readonly ImportEntry[],
+): Promise<void> {
+  try {
+    await rememberEach(supabase, userId, entries);
+  } catch (error) {
+    console.error("screenshot import: could not remember account numbers", error instanceof Error ? error.message : error);
+  }
+}
+
+async function rememberEach(
   supabase: NonNullable<Awaited<ReturnType<typeof dataContext>>>["supabase"],
   userId: string,
   entries: readonly ImportEntry[],

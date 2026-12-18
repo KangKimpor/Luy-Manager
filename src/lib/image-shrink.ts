@@ -6,8 +6,10 @@
  * legible to the model at a few hundred kilobytes.
  */
 
+import { SCREENSHOT_MAX_BYTES } from "@/lib/domain/screenshot-import";
+
 const MAX_SIDE = 2000;
-const MAX_BYTES = 1_400_000;
+const MAX_BYTES = SCREENSHOT_MAX_BYTES;
 
 async function decode(file: Blob): Promise<CanvasImageSource & { width: number; height: number }> {
   if (typeof createImageBitmap === "function") {
