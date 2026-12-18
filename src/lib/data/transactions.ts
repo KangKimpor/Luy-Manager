@@ -16,6 +16,7 @@ import type {
   LedgerLine,
 } from "@/lib/domain/types";
 import { DEMO_TRANSACTIONS } from "@/lib/demo-data";
+import type { ImportCandidate } from "@/lib/domain/screenshot-import";
 
 import {
   asRow,
@@ -311,4 +312,38 @@ export async function listDeletedTransactions(limit = 50, filter: TransactionFil
 
   if (error) throw new DataError("load deleted transactions", error);
   return mapRows(asRows(data), toTransaction, "transactions");
+}
+
+/**
+ * Live entries in a window, for spotting a screenshot line already in the ledger.
+ *
+ * Filtered by owner explicitly as well as by RLS, and limited to what the
+ * duplicate check compares: account, signed amount, time and note.
+ */
+export async function listImportCandidates(from: Date, to: Date): Promise<ImportCandidate[]> {
+  const context = await dataContext();
+  if (!context) return [];
+
+  const { data, error } = await context.supabase
+    .from("transactions")
+    .select("id, account_id, amount, occurred_at, notes")
+    .eq("user_id", context.userId)
+    .is("deleted_at", null)
+    .gte("occurred_at", from.toISOString())
+    .lte("occurred_at", to.toISOString())
+    .limit(1000);
+
+  if (error) throw new DataError("check for entries you already added", error);
+
+  return asRows(data).flatMap((row) =>
+    typeof row.id === "string" && typeof row.account_id === "string" && typeof row.occurred_at === "string"
+      ? [{
+          id: row.id,
+          accountId: row.account_id,
+          amount: Number(row.amount),
+          occurredAt: row.occurred_at,
+          notes: typeof row.notes === "string" ? row.notes : null,
+        }]
+      : [],
+  );
 }

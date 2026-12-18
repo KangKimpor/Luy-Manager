@@ -41,7 +41,7 @@ export interface FakeResult {
 
 export type FakeResponder = (call: FakeCall) => FakeResult | undefined;
 
-const FILTERS = ["eq", "neq", "is", "in", "match", "lte", "lt", "gte", "gt", "order", "limit"] as const;
+const FILTERS = ["eq", "neq", "is", "not", "in", "match", "lte", "lt", "gte", "gt", "order", "limit"] as const;
 
 interface FakeQuery extends PromiseLike<Required<FakeResult>> {
   select(columns?: string, options?: unknown): FakeQuery;

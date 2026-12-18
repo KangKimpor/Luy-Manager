@@ -102,3 +102,32 @@ export const accountLookup = cache(async (): Promise<Record<string, AccountBalan
   const accounts = await listAccountBalances();
   return Object.fromEntries(accounts.map((account) => [account.accountId, account]));
 });
+
+/**
+ * The bank account number remembered for each account, for screenshot import.
+ *
+ * Keyed by account id. A database that has not applied migration 0021 has no
+ * column to read, and import then simply asks which account each number is.
+ */
+export const listAccountBankNumbers = cache(async (): Promise<Record<string, string>> => {
+  const context = await dataContext();
+  if (!context) return {};
+
+  const { data, error } = await context.supabase
+    .from("accounts")
+    .select("id, bank_number")
+    .eq("user_id", context.userId)
+    .is("deleted_at", null)
+    .not("bank_number", "is", null);
+
+  if (error) {
+    if (error.code === UNDEFINED_COLUMN) return {};
+    throw new DataError("load your bank account numbers", error);
+  }
+
+  const numbers: Record<string, string> = {};
+  for (const row of asRows(data)) {
+    if (typeof row.id === "string" && typeof row.bank_number === "string") numbers[row.id] = row.bank_number;
+  }
+  return numbers;
+});
