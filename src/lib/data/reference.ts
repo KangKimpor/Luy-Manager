@@ -8,9 +8,7 @@
 
 import { cache } from "react";
 
-import { getUser } from "@/lib/auth";
 import type { Category, Merchant, Profile, Settings } from "@/lib/domain/types";
-import type { CurrencyCode } from "@/lib/money";
 import { CATEGORY_LOOKUP, DEMO_CATEGORIES } from "@/lib/demo-data";
 
 import {
@@ -97,17 +95,3 @@ export const getSettings = cache(async (): Promise<Settings | null> => {
   const row = asRow(data);
   return row ? toSettings(row) : null;
 });
-
-/**
- * The currency the user's own reports default to.
- *
- * `profiles.base_currency` is the stored preference; the cookie in
- * `@/lib/display-currency` is the per-visit override on top of it. This is the
- * value the cookie falls back to once someone is signed in.
- */
-export async function getBaseCurrency(): Promise<CurrencyCode | null> {
-  const user = await getUser();
-  if (!user) return null;
-
-  return (await getProfile())?.baseCurrency ?? null;
-}

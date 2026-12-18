@@ -12,8 +12,6 @@ import { cache } from "react";
 import type {
   EntryHabitLine,
   Transaction,
-  TransactionSplit,
-  TransactionTender,
   TransactionType,
   LedgerLine,
 } from "@/lib/domain/types";
@@ -25,13 +23,11 @@ import {
   DataError,
   dataContext,
   ENTRY_HABIT_COLUMNS,
-  SPLIT_COLUMNS,
-  TENDER_COLUMNS,
   TRANSACTION_COLUMNS,
   LEDGER_LINE_COLUMNS,
   type DataContext,
 } from "./client";
-import { mapRows, toEntryHabitLine, toLedgerLine, toTransaction, toTransactionSplit, toTransactionTender, type Row } from "./mappers";
+import { mapRows, toEntryHabitLine, toLedgerLine, toTransaction, type Row } from "./mappers";
 
 export interface TransactionFilter {
   /** Inclusive lower bound on `occurred_at`. */
@@ -46,23 +42,6 @@ export interface TransactionFilter {
   /** Include soft-deleted rows, for the restore view. */
   includeDeleted?: boolean;
 }
-
-export interface Page {
-  /** 1-based. */
-  number: number;
-  size: number;
-}
-
-export interface TransactionPage {
-  transactions: Transaction[];
-  /** Total matching the filter, ignoring paging, for "showing 8 of 214". */
-  total: number;
-  page: number;
-  pageSize: number;
-  hasMore: boolean;
-}
-
-export const DEFAULT_PAGE_SIZE = 25;
 
 /**
  * The subset of the PostgREST builder this filter needs.
@@ -120,60 +99,6 @@ function filterDemo(filter: TransactionFilter): Transaction[] {
     }
     return true;
   }).sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
-}
-
-/** A page of transactions matching a filter, newest first. */
-export async function listTransactions(
-  filter: TransactionFilter = {},
-  page: Page = { number: 1, size: DEFAULT_PAGE_SIZE },
-): Promise<TransactionPage> {
-  const pageNumber = Math.max(1, Math.trunc(page.number));
-  const pageSize = Math.min(200, Math.max(1, Math.trunc(page.size)));
-  const offset = (pageNumber - 1) * pageSize;
-
-  const context = await dataContext();
-
-  if (!context) {
-    const all = filterDemo(filter);
-    const slice = all.slice(offset, offset + pageSize);
-    return {
-      transactions: slice,
-      total: all.length,
-      page: pageNumber,
-      pageSize,
-      hasMore: offset + slice.length < all.length,
-    };
-  }
-
-  const query = applyFilter(
-    context.supabase
-      .from("transactions")
-      // 'exact' rather than 'estimated': the count is shown to the user next to
-      // the rows, and an estimate that disagrees with what they can see reads as a
-      // bug in the ledger.
-      .select(TRANSACTION_COLUMNS, { count: "exact" }),
-    filter,
-  );
-
-  const { data, error, count } = await query
-    .order("occurred_at", { ascending: false })
-    // id as a tie-break so two transactions at the same instant cannot swap places
-    // between pages and appear twice or not at all.
-    .order("id", { ascending: false })
-    .range(offset, offset + pageSize - 1);
-
-  if (error) throw new DataError("load your transactions", error);
-
-  const transactions = mapRows(asRows(data), toTransaction, "transactions");
-  const total = count ?? transactions.length;
-
-  return {
-    transactions,
-    total,
-    page: pageNumber,
-    pageSize,
-    hasMore: offset + transactions.length < total,
-  };
 }
 
 /** Recent rows for previews and entry habits, where no total count is displayed. */
@@ -370,51 +295,6 @@ export const getTransaction = cache(async (id: string): Promise<Transaction | nu
   if (error) throw new DataError("load that transaction", error);
   const row = asRow(data);
   return row ? toTransaction(row) : null;
-});
-
-/** Both legs of a transfer, so editing or deleting one can act on the pair. */
-export const getTransferGroup = cache(async (groupId: string): Promise<Transaction[]> => {
-  const context = await dataContext();
-  if (!context) {
-    return DEMO_TRANSACTIONS.filter((t) => t.transferGroupId === groupId);
-  }
-
-  const { data, error } = await context.supabase
-    .from("transactions")
-    .select(TRANSACTION_COLUMNS)
-    .eq("transfer_group_id", groupId)
-    .is("deleted_at", null);
-
-  if (error) throw new DataError("load that transfer", error);
-  return mapRows(asRows(data), toTransaction, "transactions");
-});
-
-/** The individual currencies tendered for one payment (PRD Section 7). */
-export const listTenders = cache(async (transactionId: string): Promise<TransactionTender[]> => {
-  const context = await dataContext();
-  if (!context) return [];
-
-  const { data, error } = await context.supabase
-    .from("transaction_tenders")
-    .select(TENDER_COLUMNS)
-    .eq("transaction_id", transactionId);
-
-  if (error) throw new DataError("load the payment breakdown", error);
-  return mapRows(asRows(data), toTransactionTender, "transaction_tenders");
-});
-
-/** The category split of one transaction (PRD Section 8). */
-export const listSplits = cache(async (transactionId: string): Promise<TransactionSplit[]> => {
-  const context = await dataContext();
-  if (!context) return [];
-
-  const { data, error } = await context.supabase
-    .from("transaction_splits")
-    .select(SPLIT_COLUMNS)
-    .eq("transaction_id", transactionId);
-
-  if (error) throw new DataError("load the split breakdown", error);
-  return mapRows(asRows(data), toTransactionSplit, "transaction_splits");
 });
 
 /** Soft-deleted transactions, newest first, for the restore view. */

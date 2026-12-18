@@ -127,7 +127,7 @@ deployment, sign-in and the Telegram bot. The short version:
 1. Create a project at [supabase.com](https://supabase.com).
 2. Copy `.env.example` to `.env.local` and fill in the project URL, the
    publishable key and the secret key.
-3. Apply `supabase/migrations/0001` through `0009`, in order. `npm run connect`
+3. Apply every file in `supabase/migrations/`, in filename order. `npm run connect`
    does it for you given `SUPABASE_DB_URL` and `psql`; otherwise paste each file
    into the SQL editor.
 4. `npm run connect:check` to verify, then restart the dev server.

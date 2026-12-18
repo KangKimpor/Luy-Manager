@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireUserId } from "@/lib/auth";
 import { dataContext } from "@/lib/data/client";
 import { PLAUSIBLE_USD_KHR } from "@/lib/rates/provider";
-import { firstIssue, isoDateSchema, manualRateInputSchema } from "@/lib/validation";
+import { failureMessage, firstIssue, isoDateSchema, manualRateInputSchema, parseRateText } from "@/lib/validation";
 
 import type { ActionResult } from "./transactions";
 
@@ -24,10 +24,7 @@ import type { ActionResult } from "./transactions";
  */
 
 function failed(error: unknown): ActionResult<never> {
-  return {
-    ok: false,
-    error: error instanceof Error ? error.message : "Something went wrong.",
-  };
+  return { ok: false, error: failureMessage(error) };
 }
 
 function revalidateRates(): void {
@@ -60,8 +57,9 @@ export async function setManualRate(
     const parsed = manualRateInputSchema.safeParse(input);
     if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
 
-    // Strip separators a person would type into a rate: "4,100" is one number.
-    const rate = Number(parsed.data.rate.replace(/[\s,]/g, ""));
+    // Separators are allowed ("4,100" is one number); hex, binary and exponent
+    // forms are not, since Number() reads each of them as a plausible rate.
+    const rate = parseRateText(parsed.data.rate);
 
     if (!Number.isFinite(rate) || rate <= 0) {
       return { ok: false, error: "A rate has to be a positive number." };

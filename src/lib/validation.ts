@@ -151,3 +151,29 @@ export const manualRateInputSchema = z.object({
 export function firstIssue(error: z.ZodError): string {
   return error.issues[0]?.message ?? "That input is not valid.";
 }
+
+/**
+ * The message for an error caught at a server action boundary.
+ *
+ * A thrown `ZodError` (from `uuidSchema.parse(id)` and the like) has a `message`
+ * that is the JSON of every issue, pattern regex included. Passed through as-is
+ * it reached the form as a wall of JSON, with the readable message we wrote
+ * buried inside it.
+ */
+export function failureMessage(error: unknown): string {
+  if (error instanceof z.ZodError) return firstIssue(error);
+  return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+/**
+ * Read a typed exchange rate, such as "4,100" or "4100.5".
+ *
+ * Plain decimal digits only. `Number()` also reads "0x1000", "0b1000000000000"
+ * and "4.1e3", each of which lands near 4,100 riel: inside the plausibility
+ * band, so nothing downstream would notice the misread. Returns NaN for
+ * anything else so the caller reports it as unreadable.
+ */
+export function parseRateText(text: string): number {
+  const digits = text.replace(/[\s,]/g, "");
+  return /^\d+(\.\d+)?$/.test(digits) ? Number(digits) : Number.NaN;
+}

@@ -24,6 +24,7 @@ import {
 import { loadUsdKhrRate } from "@/lib/rates/repository";
 import { queueTelegramReportRefresh, queueTelegramTransactionNotification } from "@/lib/telegram/report-refresh";
 import {
+  failureMessage,
   firstIssue,
   parseMoney,
   transactionInputSchema,
@@ -51,10 +52,7 @@ export type ActionResult<T = undefined> =
   | { ok: false; error: string };
 
 function failed(error: unknown): ActionResult<never> {
-  return {
-    ok: false,
-    error: error instanceof Error ? error.message : "Something went wrong.",
-  };
+  return { ok: false, error: failureMessage(error) };
 }
 
 /** Every page whose numbers depend on the ledger. */

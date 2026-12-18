@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireUserId } from "@/lib/auth";
 import { dataContext } from "@/lib/data/client";
 import { type Money, parseAmount } from "@/lib/money";
-import { accountInputSchema, firstIssue, uuidSchema } from "@/lib/validation";
+import { accountInputSchema, failureMessage, firstIssue, uuidSchema } from "@/lib/validation";
 
 import type { ActionResult } from "./transactions";
 
@@ -18,10 +18,7 @@ import type { ActionResult } from "./transactions";
  */
 
 function failed(error: unknown): ActionResult<never> {
-  return {
-    ok: false,
-    error: error instanceof Error ? error.message : "Something went wrong.",
-  };
+  return { ok: false, error: failureMessage(error) };
 }
 
 function revalidateAccounts(): void {
@@ -134,6 +131,8 @@ export async function updateAccount(
       .from("accounts")
       .select("currency")
       .eq("id", id)
+      .eq("user_id", context.userId)
+      .is("deleted_at", null)
       .maybeSingle();
 
     if (!existing) return { ok: false, error: "That account does not exist." };
@@ -151,7 +150,10 @@ export async function updateAccount(
 
     const opening = parseOpeningBalance(parsed.data.openingBalance, storedCurrency);
 
-    const { error } = await context.supabase
+    // RLS turns another user's id into an update of zero rows, not an error, so
+    // without the read-back a stale or forged id reported "saved" and changed
+    // nothing. Every account write below filters by owner and checks the same way.
+    const { data: changed, error } = await context.supabase
       .from("accounts")
       .update({
         name: parsed.data.name,
@@ -163,9 +165,13 @@ export async function updateAccount(
         include_in_net_worth: parsed.data.includeInNetWorth ?? true,
         sort_order: parsed.data.sortOrder ?? 0,
       })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("user_id", context.userId)
+      .is("deleted_at", null)
+      .select("id");
 
     if (error) return { ok: false, error: error.message };
+    if (!changed?.length) return { ok: false, error: "That account no longer exists." };
 
     revalidateAccounts();
     return { ok: true, data: { id } };
@@ -192,12 +198,16 @@ export async function setAccountActive(
     const context = await dataContext();
     if (!context) return { ok: false, error: "Connect Supabase to change accounts." };
 
-    const { error } = await context.supabase
+    const { data: changed, error } = await context.supabase
       .from("accounts")
       .update({ is_active: isActive })
-      .eq("id", accountId);
+      .eq("id", accountId)
+      .eq("user_id", context.userId)
+      .is("deleted_at", null)
+      .select("id");
 
     if (error) return { ok: false, error: error.message };
+    if (!changed?.length) return { ok: false, error: "That account no longer exists." };
 
     revalidateAccounts();
     return { ok: true, data: undefined };
@@ -278,12 +288,16 @@ export async function deleteAccount(id: string): Promise<ActionResult<undefined>
       };
     }
 
-    const { error } = await context.supabase
+    const { data: changed, error } = await context.supabase
       .from("accounts")
       .update({ deleted_at: new Date().toISOString() })
-      .eq("id", accountId);
+      .eq("id", accountId)
+      .eq("user_id", context.userId)
+      .is("deleted_at", null)
+      .select("id");
 
     if (error) return { ok: false, error: error.message };
+    if (!changed?.length) return { ok: false, error: "That account no longer exists." };
 
     revalidateAccounts();
     return { ok: true, data: undefined };

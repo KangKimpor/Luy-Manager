@@ -16,7 +16,7 @@ be. This file is about how the code is built and what will bite you.
 
 ## Read the Next.js docs in node_modules first
 
-`AGENTS.md` says this and it is not boilerplate. This is **Next 16.2**, and it
+`AGENTS.md` says this and it is not boilerplate. This is **Next 16.4**, and it
 differs from what most models have memorised. The docs ship with the dependency:
 
 ```sh
@@ -31,7 +31,7 @@ The visible consequence: **middleware is called `proxy`.** The file is
 
 | | |
 | --- | --- |
-| Framework | Next 16.2 (App Router, server components by default) |
+| Framework | Next 16.4 (App Router, server components by default) |
 | React | 19.2 |
 | Styling | Tailwind **v4**, configured in CSS via `@theme`, not `tailwind.config.js` |
 | Backend | Supabase (Postgres 17, RLS, PostgREST) |
@@ -81,7 +81,7 @@ short version, because these are the mistakes that recur:
 
 ## Database
 
-Migrations live in `supabase/migrations/`, currently `0001` through `0009`.
+Migrations live in `supabase/migrations/`, currently `0001` through `0020`.
 
 **Never edit an applied migration.** CI replays every migration from an empty
 database, so an edit looks fine there while the deployed database keeps the old
@@ -219,7 +219,7 @@ node .claude/skills/luy-manager-money/scripts/check-money-safety.mjs src supabas
 npm run build
 ```
 
-The money scanner **baseline is 6 findings: 0 high, 0 medium, 6 low.** Exit code
+The money scanner **baseline is 5 findings: 0 high, 0 medium, 5 low.** Exit code
 is 0 unless something high appears, so compare the count. If you added one, fix it
 rather than accepting a new baseline. The usual cause is arithmetic on `.minor`
 inside JSX; resolve a share to a plain ratio first, the way `CategoryTotal.share`

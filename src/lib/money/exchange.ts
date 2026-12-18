@@ -8,7 +8,6 @@
  */
 
 import {
-  CURRENCIES,
   type CurrencyCode,
   minorUnitScale,
 } from "./currency";
@@ -191,15 +190,4 @@ export function totalInBaseCurrency(
     (acc, balance) => money(acc.minor + convert(balance, base, rate).minor, base),
     zero(base),
   );
-}
-
-/** Every ordered currency pair, for seeding and validation. */
-export function allPairs(): Array<[CurrencyCode, CurrencyCode]> {
-  const pairs: Array<[CurrencyCode, CurrencyCode]> = [];
-  for (const from of CURRENCIES) {
-    for (const to of CURRENCIES) {
-      if (from !== to) pairs.push([from, to]);
-    }
-  }
-  return pairs;
 }

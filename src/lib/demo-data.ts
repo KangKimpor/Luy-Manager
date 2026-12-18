@@ -293,12 +293,6 @@ export const DEMO_TRANSACTIONS: Transaction[] = [
   ),
 ];
 
-/** The window the demo data covers. */
-export const DEMO_PERIOD = {
-  from: new Date(2026, 6, 1),
-  to: new Date(2026, 6, 31),
-};
-
 /**
  * Demo budgets, chosen to show every state the progress bar can be in: comfortably
  * under, past the warning threshold, and overspent. A screen where everything is

@@ -98,11 +98,11 @@ CRON_SECRET=            # any long random string: openssl rand -hex 32
 
 ### 2.4 Apply the migrations
 
-`supabase/migrations/` holds `0001` through `0009`. They must run **in filename
+`supabase/migrations/` holds numbered files from `0001` upward. They must run **in filename
 order**, because each depends on the last. Pick whichever route suits you.
 
 **Option A: the SQL editor.** No tooling needed. Open the SQL editor in the
-dashboard, then for each file from `0001` to `0009` in order, paste the whole file
+dashboard, then for each file from `0001` to the highest number in order, paste the whole file
 and run it. Slow but foolproof.
 
 **Option B: `npm run connect`.** Needs `psql` installed and the Postgres

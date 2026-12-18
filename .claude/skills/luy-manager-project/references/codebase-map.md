@@ -132,7 +132,7 @@ delivery into a redirect to `/login`.
 `rate-strip.tsx`, `currency-toggle.tsx`, `month-stepper.tsx`.
 
 **Entry:** `quick-add-form.tsx`, `amount-keypad.tsx`, `transfer-form.tsx`,
-`tender-editor.tsx` (the mixed-currency case), `split-editor.tsx`,
+`tender-editor.tsx` (the mixed-currency case),
 `edit-transaction-form.tsx` (the same one-screen surface as Add), `add-entry.tsx`,
 `use-main-accounts.ts` (starred main accounts from the account sheet).
 
@@ -177,6 +177,17 @@ jsdom (`*.test.tsx`), rendering:
 | `0007_phase2_tables` | Budgets, goals, recurring, tags, attachments, settings, notifications, telegram_logs, audit_logs |
 | `0008_manual_rate_override` | `upsert_user_exchange_rate`, rate history view |
 | `0009_harden_function_exposure` | Revokes EXECUTE on internal SECURITY DEFINER helpers, pins search_path |
+| `0010_ledger_query_indexes` | Partial owner and date indexes for the ledger list |
+| `0011_telegram_delivery_safety` | Claims each Telegram update id so a retried webhook never writes twice |
+| `0012_extended_categories` | Broader default categories, inserting only the missing ones |
+| `0013_aba_starter_accounts` | Starter wallets seeded at signup |
+| `0014_fractional_riel` | KHR amounts move from whole riel to hundredths, value unchanged |
+| `0015_flat_categories` | Flat category catalog, preserving ledger references |
+| `0016_performance_indexes` | Covers unindexed foreign keys, drops unused indexes |
+| `0017_harden_auto_rls_helper` | Locks down the hosted auto-RLS event trigger helper |
+| `0018_restore_ledger_indexes` | Restores ledger and trigger indexes that 0016 dropped |
+| `0019_entry_shortcuts` | Pinned entry shortcuts for the Add again strip |
+| `0020_main_accounts` | `accounts.is_main`, offered first on entry screens |
 
 ## Skills
 

@@ -36,38 +36,6 @@ function GroupedRows({ count }: { count: number }) {
   );
 }
 
-export function ListSkeleton({
-  hero = false,
-  controls = false,
-  rows = 5,
-}: {
-  hero?: boolean;
-  controls?: boolean;
-  rows?: number;
-}) {
-  return (
-    <SkeletonReveal>
-      <div className="mx-auto max-w-4xl space-y-5" aria-busy="true" aria-live="polite">
-        <span className="sr-only">Loading...</span>
-        <div className="space-y-5" aria-hidden="true">
-          <div className="flex min-h-11 items-center justify-between gap-3">
-            <Bar className="rounded-pill h-9 w-28" />
-            <Bar className="rounded-pill h-9 w-32" />
-          </div>
-          {hero ? <div className="skeleton rounded-hero h-36" /> : null}
-          {controls ? (
-            <>
-              <div className="skeleton rounded-card h-11" />
-              <div className="skeleton rounded-pill h-9" />
-            </>
-          ) : null}
-          <GroupedRows count={rows} />
-        </div>
-      </div>
-    </SkeletonReveal>
-  );
-}
-
 export function AccountsSkeleton() {
   return (
     <SkeletonReveal>

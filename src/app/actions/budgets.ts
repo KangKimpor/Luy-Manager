@@ -6,7 +6,7 @@ import { requireUserId } from "@/lib/auth";
 import { dataContext } from "@/lib/data/client";
 import { isZero } from "@/lib/money";
 import { cambodiaDate } from "@/lib/period";
-import { budgetInputSchema, firstIssue, parseMoney, uuidSchema } from "@/lib/validation";
+import { budgetInputSchema, failureMessage, firstIssue, parseMoney, uuidSchema } from "@/lib/validation";
 
 import type { ActionResult } from "./transactions";
 
@@ -21,11 +21,10 @@ import type { ActionResult } from "./transactions";
  */
 
 function failed(error: unknown): ActionResult<never> {
-  return {
-    ok: false,
-    error: error instanceof Error ? error.message : "Something went wrong.",
-  };
+  return { ok: false, error: failureMessage(error) };
 }
+
+const BUDGET_GONE = "That budget no longer exists.";
 
 function revalidateBudgets(): void {
   revalidatePath("/");
@@ -105,7 +104,7 @@ export async function updateBudget(
   input: UpdateBudgetInput,
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    await requireUserId();
+    const userId = await requireUserId();
 
     const id = uuidSchema.parse(input.id);
     const parsed = budgetInputSchema.safeParse(input);
@@ -119,7 +118,9 @@ export async function updateBudget(
     const context = await dataContext();
     if (!context) return { ok: false, error: "Connect Supabase to edit budgets." };
 
-    const { error } = await context.supabase
+    // Owner-filtered and read back: RLS makes someone else's id a zero-row update
+    // rather than an error, which used to report success for a save that did nothing.
+    const { data: changed, error } = await context.supabase
       .from("budgets")
       .update({
         category_id: parsed.data.categoryId ?? null,
@@ -130,9 +131,13 @@ export async function updateBudget(
         rollover: parsed.data.rollover ?? false,
         alert_threshold: parsed.data.alertThreshold ?? 0.8,
       })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("user_id", userId)
+      .is("deleted_at", null)
+      .select("id");
 
     if (error) return { ok: false, error: error.message };
+    if (!changed?.length) return { ok: false, error: BUDGET_GONE };
 
     revalidateBudgets();
     return { ok: true, data: { id } };
@@ -150,18 +155,22 @@ export async function updateBudget(
  */
 export async function deleteBudget(id: string): Promise<ActionResult<undefined>> {
   try {
-    await requireUserId();
+    const userId = await requireUserId();
     const budgetId = uuidSchema.parse(id);
 
     const context = await dataContext();
     if (!context) return { ok: false, error: "Connect Supabase to delete budgets." };
 
-    const { error } = await context.supabase
+    const { data: changed, error } = await context.supabase
       .from("budgets")
       .update({ deleted_at: new Date().toISOString(), is_active: false })
-      .eq("id", budgetId);
+      .eq("id", budgetId)
+      .eq("user_id", userId)
+      .is("deleted_at", null)
+      .select("id");
 
     if (error) return { ok: false, error: error.message };
+    if (!changed?.length) return { ok: false, error: BUDGET_GONE };
 
     revalidateBudgets();
     return { ok: true, data: undefined };
