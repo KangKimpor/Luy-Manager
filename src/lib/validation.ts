@@ -177,3 +177,20 @@ export function parseRateText(text: string): number {
   const digits = text.replace(/[\s,]/g, "");
   return /^\d+(\.\d+)?$/.test(digits) ? Number(digits) : Number.NaN;
 }
+
+/**
+ * A screenshot line coming back from the browser for preparing or saving.
+ *
+ * It came from our own model call, but it has since been in the client, so it is
+ * checked again here exactly as strictly as the model's answer was.
+ */
+export const extractedLineSchema = z.object({
+  direction: z.enum(["paid", "received"]),
+  counterparty: z.string().trim().min(1).max(120),
+  amount: z.string().trim().min(1).max(24),
+  currency: currencySchema,
+  accountNumber: z.string().regex(/^\d{6,20}$/),
+  date: isoDateSchema,
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  categoryGuess: z.string().trim().max(60).nullable(),
+});
