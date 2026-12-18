@@ -24,6 +24,7 @@ export function isNavActive(pathname: string, href: string): boolean {
 
 const FORM_ROUTE_PATTERNS: readonly RegExp[] = [
   /^\/add$/,
+  /^\/add\/screenshot$/,
   /^\/transactions\/[^/]+\/edit$/,
   /^\/accounts\/new$/,
   /^\/accounts\/[^/]+\/edit$/,

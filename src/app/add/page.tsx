@@ -1,6 +1,7 @@
 import { AddEntry } from "@/components/add-entry";
 import { Card, CardBody } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
+import { isScreenshotImportConfigured } from "@/lib/ai/gemini";
 import { isDemoMode } from "@/lib/auth";
 import { listActiveAccountBalances, listMainAccountIds } from "@/lib/data/accounts";
 import { calendarDate, validTimezone } from "@/lib/calendar";
@@ -74,6 +75,13 @@ export default async function AddTransactionPage({
 
   return (
     <div className="page-enter">
+      {isScreenshotImportConfigured() && !isDemoMode() ? (
+        <div className="mb-3 flex justify-end">
+          <Link href="/add/screenshot" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+            From screenshot
+          </Link>
+        </div>
+      ) : null}
       <AddEntry
         key={`${initialMode}:${initialHabit ? entryHabitKey(initialHabit) : ""}`}
         initialMode={initialMode}
