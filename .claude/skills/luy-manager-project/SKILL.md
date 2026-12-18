@@ -20,7 +20,7 @@ be. This file is about how the code is built and what will bite you.
 differs from what most models have memorised. The docs ship with the dependency:
 
 ```sh
-ls node_modules/next/dist/docs/01-app
+ls node_modules/next/dist/docs/app
 ```
 
 The visible consequence: **middleware is called `proxy`.** The file is
