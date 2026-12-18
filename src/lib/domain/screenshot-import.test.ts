@@ -1,0 +1,206 @@
+import { describe, expect, test } from "vitest";
+
+import {
+  buildImportDrafts,
+  type ExtractedLine,
+  type ImportCandidate,
+  type ImportContext,
+  normalizeNote,
+} from "./screenshot-import";
+import type { AccountBalance, Category, EntryHabitLine } from "./types";
+
+const TZ = "Asia/Phnom_Penh";
+const NOW = new Date("2026-12-18T05:00:00Z"); // 12:00 in Phnom Penh
+
+function account(id: string, overrides: Partial<AccountBalance> = {}): AccountBalance {
+  return {
+    accountId: id, userId: "user", name: id, institution: "ABA", type: "bank", currency: "USD",
+    icon: null, color: null, isActive: true, includeInNetWorth: true, sortOrder: 0,
+    countsTowardNetWorth: true, currentBalance: 0, transactionCount: 0, lastActivityAt: null,
+    ...overrides,
+  };
+}
+
+function category(id: string, name: string, appliesTo: Category["appliesTo"]): Category {
+  return { id, userId: "user", parentId: null, name, icon: null, color: null, appliesTo, isSystem: true, sortOrder: 0 };
+}
+
+const categories = [
+  category("food", "Food", ["expense"]),
+  category("drinks", "Drinks", ["expense"]),
+  category("shopping", "Shopping", ["expense"]),
+  category("refund", "Refund", ["income"]),
+  category("salary", "Salary", ["income"]),
+];
+
+const line = (overrides: Partial<ExtractedLine> = {}): ExtractedLine => ({
+  direction: "paid", counterparty: "PURADAK CHICKEN", amount: "28.60", currency: "USD",
+  accountNumber: "020137520", date: "2026-12-17", time: "19:43", categoryGuess: null,
+  ...overrides,
+});
+
+const history = (notes: string, categoryId: string, type: EntryHabitLine["type"] = "expense"): EntryHabitLine =>
+  ({ type, amount: -100, currency: "USD", categoryId, notes, accountId: "usd", transferGroupId: null });
+
+function context(overrides: Partial<ImportContext> = {}): ImportContext {
+  return {
+    accounts: [
+      account("usd", { name: "ABA USD" }),
+      account("usd2", { name: "ABA Savings" }),
+      account("khr", { name: "ABA KHR", currency: "KHR" }),
+    ],
+    bankNumbers: { usd: "020137520", usd2: "004183366", khr: "020137561" },
+    mainAccountIds: [],
+    history: [],
+    categories,
+    ledger: [],
+    timezone: TZ,
+    now: NOW,
+    ...overrides,
+  };
+}
+
+describe("normalizeNote", () => {
+  test("ignores case, punctuation, spacing and a leading From", () => {
+    expect(normalizeNote("From MAK  SOKVISAL")).toBe("mak sokvisal");
+    expect(normalizeNote("mak sokvisal")).toBe("mak sokvisal");
+    expect(normalizeNote("TULIP D. by S.S")).toBe("tulip d by s s");
+  });
+});
+
+describe("buildImportDrafts", () => {
+  test("a payment becomes an expense on the numbered account, at Phnom Penh time", () => {
+    const [draft] = buildImportDrafts([line()], context());
+    expect(draft).toMatchObject({
+      type: "expense", notes: "PURADAK CHICKEN", accountId: "usd", accountKnown: true,
+      amount: { minor: 2860, currency: "USD" }, occurredAt: "2026-12-17T12:43:00.000Z",
+      duplicate: false, include: true, problem: null,
+    });
+  });
+
+  test("a receipt becomes income noted with who sent it", () => {
+    const [draft] = buildImportDrafts([line({ direction: "received", counterparty: "MAK SOKVISAL", amount: "7.15", accountNumber: "004183366" })], context());
+    expect(draft).toMatchObject({ type: "income", notes: "From MAK SOKVISAL", accountId: "usd2" });
+  });
+
+  test("bank riel keeps its two decimals", () => {
+    const [draft] = buildImportDrafts([line({ amount: "6,000.00", currency: "KHR", accountNumber: "020137561" })], context());
+    expect(draft.amount).toEqual({ minor: 600000, currency: "KHR" });
+    expect(draft.accountId).toBe("khr");
+  });
+
+  describe("categories", () => {
+    test("history wins: the category used most for the same name", () => {
+      const ctx = context({
+        history: [history("Puradak chicken", "food"), history("PURADAK CHICKEN", "food"), history("puradak chicken", "shopping")],
+      });
+      expect(buildImportDrafts([line({ categoryGuess: "Drinks" })], ctx)[0]).toMatchObject({ categoryId: "food", categorySource: "history" });
+    });
+
+    test("history only counts entries in the same direction", () => {
+      const ctx = context({ history: [history("From MAK SOKVISAL", "salary", "income"), history("MAK SOKVISAL", "food")] });
+      const [draft] = buildImportDrafts([line({ direction: "received", counterparty: "MAK SOKVISAL" })], ctx);
+      expect(draft).toMatchObject({ categoryId: "salary", categorySource: "history" });
+    });
+
+    test("then the model's guess, if it names one of the user's categories for that type", () => {
+      expect(buildImportDrafts([line({ counterparty: "KANEL COFFEE", categoryGuess: "drinks" })], context())[0])
+        .toMatchObject({ categoryId: "drinks", categorySource: "ai" });
+      expect(buildImportDrafts([line({ counterparty: "ZZZ", categoryGuess: "Refund" })], context())[0])
+        .toMatchObject({ categoryId: null, categorySource: null });
+    });
+
+    test("then the keyword matcher, else nothing", () => {
+      expect(buildImportDrafts([line({ counterparty: "Brown Coffee" })], context())[0])
+        .toMatchObject({ categoryId: "drinks", categorySource: "keyword" });
+      expect(buildImportDrafts([line({ counterparty: "TULIP D. by S.S" })], context())[0])
+        .toMatchObject({ categoryId: null, categorySource: null });
+    });
+  });
+
+  describe("accounts", () => {
+    test("an unknown number falls back to the main account in that currency", () => {
+      const ctx = context({ bankNumbers: {}, mainAccountIds: ["usd2"] });
+      expect(buildImportDrafts([line()], ctx)[0]).toMatchObject({ accountId: "usd2", accountKnown: false });
+    });
+
+    test("without a main account, the most used one in that currency", () => {
+      const ctx = context({
+        bankNumbers: {},
+        accounts: [account("usd", { transactionCount: 2 }), account("usd2", { transactionCount: 9 }), account("khr", { currency: "KHR" })],
+      });
+      expect(buildImportDrafts([line()], ctx)[0]).toMatchObject({ accountId: "usd2", accountKnown: false });
+    });
+
+    test("a remembered number on a closed account is not used", () => {
+      const ctx = context({ accounts: [account("usd", { isActive: false }), account("usd2")], bankNumbers: { usd: "020137520" } });
+      expect(buildImportDrafts([line()], ctx)[0]).toMatchObject({ accountId: "usd2", accountKnown: false });
+    });
+
+    test("no account in that currency is a problem to fix, not a guess", () => {
+      const ctx = context({ accounts: [account("usd")], bankNumbers: {} });
+      const [draft] = buildImportDrafts([line({ currency: "KHR", amount: "6,000.00" })], ctx);
+      expect(draft).toMatchObject({ accountId: null, include: false, problem: "Add a KHR account first." });
+    });
+  });
+
+  describe("duplicates", () => {
+    test("the same line in two overlapping screenshots appears once", () => {
+      expect(buildImportDrafts([line(), line(), line({ time: "19:54" })], context())).toHaveLength(2);
+    });
+
+    test("two people paying the same amount to the same account in the same minute are both kept", () => {
+      const lines = [
+        line({ direction: "received", counterparty: "MAK SOKVISAL", amount: "7.15", accountNumber: "004183366" }),
+        line({ direction: "received", counterparty: "SAO MONYRAKSMEY", amount: "7.15", accountNumber: "004183366" }),
+      ];
+      const drafts = buildImportDrafts(lines, context());
+      expect(drafts).toHaveLength(2);
+      expect(drafts.every((draft) => draft.include)).toBe(true);
+      expect(new Set(drafts.map((draft) => draft.key)).size).toBe(2);
+    });
+
+    const entry = (overrides: Partial<ImportCandidate>): ImportCandidate =>
+      ({ id: "t", accountId: "usd", amount: -2860, occurredAt: "2026-12-17T12:43:00.000Z", notes: null, ...overrides });
+
+    test("an entry already in the ledger within ten minutes arrives unticked", () => {
+      const [draft] = buildImportDrafts([line()], context({ ledger: [entry({ occurredAt: "2026-12-17T12:50:00.000Z" })] }));
+      expect(draft).toMatchObject({ duplicate: true, include: false });
+    });
+
+    test("or later the same day with the same note", () => {
+      const [draft] = buildImportDrafts([line()], context({ ledger: [entry({ occurredAt: "2026-12-17T15:30:00.000Z", notes: "Puradak Chicken" })] }));
+      expect(draft.duplicate).toBe(true);
+    });
+
+    test("a different amount, account, sign or day is not a duplicate", () => {
+      const ledger = [
+        entry({ amount: -2861 }),
+        entry({ accountId: "usd2" }),
+        entry({ amount: 2860 }),
+        entry({ occurredAt: "2026-12-16T12:43:00.000Z", notes: "PURADAK CHICKEN" }),
+        entry({ occurredAt: "2026-12-17T15:30:00.000Z", notes: "Something else" }),
+      ];
+      expect(buildImportDrafts([line()], context({ ledger }))[0].duplicate).toBe(false);
+    });
+  });
+
+  describe("problems", () => {
+    test("an amount that is not readable is flagged and unticked", () => {
+      const [draft] = buildImportDrafts([line({ amount: "7,15" })], context());
+      expect(draft).toMatchObject({ amount: null, include: false });
+      expect(draft.problem).toMatch(/amount/i);
+    });
+
+    test("a line dated in the future is refused", () => {
+      const [draft] = buildImportDrafts([line({ date: "2026-12-19", time: "09:00" })], context());
+      expect(draft).toMatchObject({ include: false, problem: "That date is in the future." });
+    });
+
+    test("an impossible time is refused", () => {
+      const [draft] = buildImportDrafts([line({ time: "25:10" })], context());
+      expect(draft.include).toBe(false);
+      expect(draft.problem).toBeTruthy();
+    });
+  });
+});
