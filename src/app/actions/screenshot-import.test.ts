@@ -13,8 +13,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/auth", () => ({ requireUserId: mocks.auth }));
 vi.mock("@/lib/data/client", () => ({ dataContext: mocks.context }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.refresh }));
-vi.mock("@/lib/ai/gemini", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/ai/gemini")>()),
+vi.mock("@/lib/ai/screenshot-reader", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ai/screenshot-reader")>()),
   isScreenshotImportConfigured: mocks.configured,
   readTransactionScreenshot: mocks.read,
 }));
@@ -24,7 +24,7 @@ vi.mock("@/lib/data/reference", () => ({ listCategories: mocks.categories, getPr
 vi.mock("@/lib/rates/repository", () => ({ loadUsdKhrRate: mocks.rate }));
 vi.mock("@/lib/telegram/report-refresh", () => ({ queueTelegramReportRefresh: mocks.telegram }));
 
-import { ScreenshotReadError } from "@/lib/ai/gemini";
+import { ScreenshotReadError } from "@/lib/ai/screenshot-reader";
 import { extractScreenshot, prepareImport, saveImport } from "./screenshot-import";
 
 const USD = "11111111-2222-4333-8444-555555555555";
@@ -97,8 +97,8 @@ describe("extractScreenshot", () => {
   });
 
   test("passes the reader's own message through", async () => {
-    mocks.read.mockRejectedValue(new ScreenshotReadError("The free AI limit is used up for now. Try again in a minute."));
-    expect(await extractScreenshot(form(jpeg()))).toEqual({ ok: false, error: "The free AI limit is used up for now. Try again in a minute." });
+    mocks.read.mockRejectedValue(new ScreenshotReadError("The free AI limit is used up for now. Try again later."));
+    expect(await extractScreenshot(form(jpeg()))).toEqual({ ok: false, error: "The free AI limit is used up for now. Try again later." });
   });
 });
 

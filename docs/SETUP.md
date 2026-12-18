@@ -267,8 +267,8 @@ Preview as well if you want branch deploys to work:
 | `TELEGRAM_BOT_TOKEN` | for the bot | Part 5 |
 | `TELEGRAM_WEBHOOK_SECRET` | for the bot | Part 5 |
 | `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME` | for the bot | Part 5 |
-| `GEMINI_API_KEY` | for screenshot import | Part 6 |
-| `GEMINI_MODEL` | no | Part 6 |
+| `GROQ_API_KEY` | for screenshot import | Part 6 |
+| `GROQ_MODEL` | no | Part 6 |
 | `SUPABASE_DB_URL` | no | Only `npm run connect` uses it |
 
 **`NEXT_PUBLIC_*` values are inlined into the bundle at build time.** Changing one
@@ -475,28 +475,32 @@ each line to an account and a category from your own history, and shows a review
 list. Nothing is saved until you tap **Add N entries**. Screenshots are never
 stored.
 
-It uses Google's Gemini API on the free tier. Without a key the link is hidden
-and the page says the feature is not available.
+It uses a free vision model on [Groq](https://console.groq.com). Without a key
+the link is hidden and the page says the feature is not available.
 
-1. Sign in at [Google AI Studio](https://aistudio.google.com/apikey) and create
-   an API key. No billing account is needed for the free tier.
-2. Add it to Vercel (and `.env.local` for local runs):
+1. Sign up at the [Groq console](https://console.groq.com/keys) and create an API
+   key. The free plan needs no card.
+2. Optional but recommended: under **Settings > Data Controls**, turn off
+   logging, so Groq keeps nothing it receives. It keeps nothing by default except
+   for up to 30 days when investigating abuse or reliability.
+3. Add the key to Vercel (and `.env.local` for local runs):
 
 ```bash
-GEMINI_API_KEY=AIza...
-# Optional. Defaults to gemini-3.5-flash-lite.
-GEMINI_MODEL=gemini-3.5-flash-lite
+GROQ_API_KEY=gsk_...
+# Optional. Defaults to qwen/qwen3.8-27b. Any Groq model that reads images and
+# supports strict JSON schema output works.
+GROQ_MODEL=qwen/qwen3.8-27b
 ```
 
-3. Redeploy.
+4. Redeploy.
 
 Things to know:
 
-- **On the free tier Google may use what you send to improve its products.** Each
-  screenshot, today's date and your category names go to Google. Your history,
+- Each screenshot, today's date and your category names go to Groq. Your history,
   balances and account names do not.
-- The free tier has a per-minute and per-day request limit. When it is used up
-  the screen says so; try again a minute later.
+- The free plan allows about 10 screenshots a minute and 100 a day, and fewer
+  when a minute's token budget runs out. A short pause is waited out once by
+  itself; past that the screen says the free limit is used up.
 - Times on the screenshots are read as Phnom Penh time.
 - Account numbers seen on a screenshot are remembered on the account you pick, so
   the next import maps them by itself. That needs migration `0021`.
@@ -564,8 +568,8 @@ node .claude/skills/luy-manager-telegram/scripts/telegram-webhook.mjs status
 | `TELEGRAM_BOT_TOKEN` | server only | From BotFather |
 | `TELEGRAM_WEBHOOK_SECRET` | server only | Authenticates deliveries, signs connect links |
 | `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME` | browser | Builds the connect deep link |
-| `GEMINI_API_KEY` | server only | Screenshot import. Free tier key from Google AI Studio |
-| `GEMINI_MODEL` | server only | Optional model override |
+| `GROQ_API_KEY` | server only | Screenshot import. Free plan key from the Groq console |
+| `GROQ_MODEL` | server only | Optional model override |
 
 Anything named `NEXT_PUBLIC_` is shipped to the browser and inlined at build time.
 Never put a secret in one. `npm run connect:check` fails deliberately if it finds a

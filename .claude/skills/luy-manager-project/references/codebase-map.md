@@ -108,7 +108,7 @@ See `.claude/skills/luy-manager-telegram/SKILL.md`.
 
 | File | Holds |
 | --- | --- |
-| `gemini.ts` | `readTransactionScreenshot` (Gemini free tier, structured output), `isScreenshotImportConfigured` |
+| `screenshot-reader.ts` | `readTransactionScreenshot` (Groq free plan vision model, strict JSON schema), `isScreenshotImportConfigured` |
 
 Only the image, today's date and category names leave the server. History stays here.
 
@@ -122,7 +122,7 @@ Only the image, today's date and category names leave the server. History stays 
 | `/add` | Quick add, transfer, split, mixed-currency tenders |
 | `/budgets`, `/budgets/new` | Budgets |
 | `/reports` | Twelve months, net worth trend, currency split |
-| `/add/screenshot` | Screenshot import review list. Hidden without `GEMINI_API_KEY` |
+| `/add/screenshot` | Screenshot import review list. Hidden without `GROQ_API_KEY` |
 | `/settings` | Currency, rate override, Telegram, sign out |
 | `/login` | Passwordless. The only screen with no app bar or bottom nav |
 | `/api/rates/refresh` | Daily rate job, guarded by `CRON_SECRET` |

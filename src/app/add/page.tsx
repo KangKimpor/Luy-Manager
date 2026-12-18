@@ -1,7 +1,7 @@
 import { AddEntry } from "@/components/add-entry";
 import { Card, CardBody } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
-import { isScreenshotImportConfigured } from "@/lib/ai/gemini";
+import { isScreenshotImportConfigured } from "@/lib/ai/screenshot-reader";
 import { isDemoMode } from "@/lib/auth";
 import { listActiveAccountBalances, listMainAccountIds } from "@/lib/data/accounts";
 import { calendarDate, validTimezone } from "@/lib/calendar";

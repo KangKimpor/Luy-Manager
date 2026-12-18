@@ -34,27 +34,28 @@ a category learned from their own history. The model must be free.
 
 ## Approaches considered
 
-1. **Free cloud vision model reads the screenshot (picked).** Gemini
-   `gemini-3.5-flash-lite` on the free tier: reads images, structured JSON output,
-   thinking, free of charge. Trade-off: free-tier content may be used by Google
-   to improve its products. The user accepted this ("do whatever as long as it's
-   free").
+1. **Free cloud vision model reads the screenshot (picked).** First built on
+   Gemini `gemini-3.5-flash-lite`; the user then asked for anything other than
+   Gemini (2026-12-18). Now Groq's free plan with `qwen/qwen3.8-27b`: reads
+   images, strict JSON schema output, no card, requests not retained by default.
+   Trade-off: 10 requests a minute, 100 a day, 8K tokens a minute.
 2. On-device OCR plus a fixed ABA text parser. No image leaves the phone, but a
    multi-megabyte OCR bundle, slower, and brittle to layout changes.
-3. OpenRouter free models (Gemma 4 and others). Same data terms as Gemini, a
-   churning model list and tighter daily caps.
+3. OpenRouter free models (Gemma 4, Nemotron VL). 50 requests a day without
+   bought credits, free providers may train on prompts, and the router may pick
+   a model without structured output.
 
 ## Design
 
-**Model call.** `generateContent` REST (`v1beta/models/{model}:generateContent`,
-`x-goog-api-key`), which Google says remains fully supported. One request per
-screenshot: the image as `inlineData`, a prompt with today's date in
-Asia/Phnom_Penh (to resolve "TODAY"), and a `responseSchema`. Amounts come back
+**Model call.** Groq's OpenAI-compatible chat completions
+(`https://api.groq.com/openai/v1/chat/completions`, bearer key). One request per
+screenshot: the image as a base64 data URL, a prompt with today's date in
+Asia/Phnom_Penh (to resolve "TODAY"), and a strict `json_schema`. Amounts come back
 as text and go through `parseMoney`, never floats. Only the category *names*
-are sent, never the user's history. `GEMINI_API_KEY` and optional
-`GEMINI_MODEL` (default `gemini-3.5-flash-lite`). Without a key the feature is
-hidden. A 429 becomes "The free AI limit is used up for now, try again in a
-minute."
+are sent, never the user's history. `GROQ_API_KEY` and optional
+`GROQ_MODEL` (default `qwen/qwen3.8-27b`). Without a key the feature is
+hidden. A 429 asking for at most 20 seconds is waited out once; otherwise it
+becomes "The free AI limit is used up for now. Try again later."
 
 **Upload.** The browser shrinks each screenshot to a JPEG (long side at most
 2000 px) and sends one per server action call, staying under the 1 MB default

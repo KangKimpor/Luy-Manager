@@ -110,7 +110,7 @@ describe("ScreenshotImport", () => {
 
   test("a screenshot that fails to read is reported, and the others still count", async () => {
     mocks.extract
-      .mockResolvedValueOnce({ ok: false, error: "The free AI limit is used up for now. Try again in a minute." })
+      .mockResolvedValueOnce({ ok: false, error: "The free AI limit is used up for now. Try again later." })
       .mockResolvedValueOnce({ ok: true, data: { lines: [line()] } });
     mocks.prepare.mockResolvedValue({ ok: true, data: { drafts: [draft()] } });
     const user = userEvent.setup();
@@ -119,7 +119,7 @@ describe("ScreenshotImport", () => {
       new File(["x"], "a.png", { type: "image/png" }),
       new File(["y"], "b.png", { type: "image/png" }),
     ]);
-    expect(await screen.findByText("Screenshot 1: The free AI limit is used up for now. Try again in a minute.")).toBeInTheDocument();
+    expect(await screen.findByText("Screenshot 1: The free AI limit is used up for now. Try again later.")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Add 1 entry" })).toBeInTheDocument();
   });
 

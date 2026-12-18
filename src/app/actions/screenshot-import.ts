@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { isScreenshotImportConfigured, readTransactionScreenshot } from "@/lib/ai/gemini";
+import { isScreenshotImportConfigured, readTransactionScreenshot } from "@/lib/ai/screenshot-reader";
 import { requireUserId } from "@/lib/auth";
 import { calendarDate } from "@/lib/calendar";
 import { listAccountBankNumbers, listActiveAccountBalances, listMainAccountIds } from "@/lib/data/accounts";
