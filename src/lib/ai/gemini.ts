@@ -84,7 +84,7 @@ function prompt(today: string, expense: readonly string[], income: readonly stri
     "For each card:",
     "- direction: \"paid\" when the text says \"is paid from account\", \"received\" when it says \"is received to account\".",
     "- counterparty: the card's bold title, without the words \"Received from\".",
-    "- amount: the number exactly as printed, without the currency, e.g. \"28.60\" or \"6,000.00\".",
+    "- amount: the number exactly as printed, without the currency. Keep its decimal point and any thousands commas as shown.",
     "- currency: USD or KHR as printed.",
     "- accountNumber: the account number after \"account\", digits only.",
     "- date: YYYY-MM-DD from the header above the card. time: the card's time in 24-hour HH:MM.",
