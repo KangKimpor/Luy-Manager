@@ -40,6 +40,7 @@ No React, no I/O, no Supabase. Ever.
 | `transfers.ts` | `planTransfer`, `transferInserts`, `describeTransfer` |
 | `account-habits.ts` | `learnAccountHabits`, `rankAccounts`, `usualDestination`: which wallet leads the entry rails, main accounts first |
 | `budgets.ts` | Budget periods and progress |
+| `screenshot-import.ts` | `buildImportDrafts`: screenshot lines to review drafts (account, category, duplicate, problem) |
 
 Builds rows; never writes them.
 
@@ -103,6 +104,14 @@ multiplied into a total, so `RateStrip` surfaces the age.
 
 See `.claude/skills/luy-manager-telegram/SKILL.md`.
 
+## `src/lib/ai/` model calls
+
+| File | Holds |
+| --- | --- |
+| `gemini.ts` | `readTransactionScreenshot` (Gemini free tier, structured output), `isScreenshotImportConfigured` |
+
+Only the image, today's date and category names leave the server. History stays here.
+
 ## `src/app/` routes
 
 | Route | Screen |
@@ -113,6 +122,7 @@ See `.claude/skills/luy-manager-telegram/SKILL.md`.
 | `/add` | Quick add, transfer, split, mixed-currency tenders |
 | `/budgets`, `/budgets/new` | Budgets |
 | `/reports` | Twelve months, net worth trend, currency split |
+| `/add/screenshot` | Screenshot import review list. Hidden without `GEMINI_API_KEY` |
 | `/settings` | Currency, rate override, Telegram, sign out |
 | `/login` | Passwordless. The only screen with no app bar or bottom nav |
 | `/api/rates/refresh` | Daily rate job, guarded by `CRON_SECRET` |
@@ -134,7 +144,8 @@ delivery into a redirect to `/login`.
 **Entry:** `quick-add-form.tsx`, `amount-keypad.tsx`, `transfer-form.tsx`,
 `tender-editor.tsx` (the mixed-currency case),
 `edit-transaction-form.tsx` (the same one-screen surface as Add), `add-entry.tsx`,
-`use-main-accounts.ts` (starred main accounts from the account sheet).
+`use-main-accounts.ts` (starred main accounts from the account sheet),
+`screenshot-import.tsx` (reads screenshots, then the review list).
 
 **Lists:** `transaction-list.tsx`, `transaction-row.tsx`,
 `transaction-filters.tsx`, `account-row-actions.tsx`, `budget-row-actions.tsx`.
@@ -188,6 +199,7 @@ jsdom (`*.test.tsx`), rendering:
 | `0018_restore_ledger_indexes` | Restores ledger and trigger indexes that 0016 dropped |
 | `0019_entry_shortcuts` | Pinned entry shortcuts for the Add again strip |
 | `0020_main_accounts` | `accounts.is_main`, offered first on entry screens |
+| `0021_account_bank_numbers` | `accounts.bank_number`, remembered by screenshot import |
 
 ## Skills
 

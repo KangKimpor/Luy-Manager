@@ -81,7 +81,7 @@ short version, because these are the mistakes that recur:
 
 ## Database
 
-Migrations live in `supabase/migrations/`, currently `0001` through `0020`.
+Migrations live in `supabase/migrations/`, currently `0001` through `0021`.
 
 **Never edit an applied migration.** CI replays every migration from an empty
 database, so an edit looks fine there while the deployed database keeps the old
