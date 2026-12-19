@@ -5,12 +5,19 @@ import { z } from "zod";
 
 import { isScreenshotImportConfigured, readTransactionScreenshot } from "@/lib/ai/screenshot-reader";
 import { requireUserId } from "@/lib/auth";
-import { calendarDate } from "@/lib/calendar";
+import { calendarDate, isCalendarDate } from "@/lib/calendar";
 import { listAccountBankNumbers, listActiveAccountBalances, listMainAccountIds } from "@/lib/data/accounts";
 import { dataContext } from "@/lib/data/client";
 import { getProfile, listCategories } from "@/lib/data/reference";
 import { listEntryHabitLines, listImportCandidates } from "@/lib/data/transactions";
-import { buildImportDrafts, SCREENSHOT_MAX_BYTES, type ExtractedLine, type ImportContext, type ImportDraft } from "@/lib/domain/screenshot-import";
+import {
+  buildImportDrafts,
+  resolveRelativeDates,
+  SCREENSHOT_MAX_BYTES,
+  type ExtractedLine,
+  type ImportContext,
+  type ImportDraft,
+} from "@/lib/domain/screenshot-import";
 import { buildTransaction } from "@/lib/domain/transactions";
 import type { Category } from "@/lib/domain/types";
 import type { ExchangeRate } from "@/lib/money";
@@ -44,26 +51,92 @@ function namesFor(categories: readonly Category[], types: readonly Category["app
   return categories.filter((category) => category.appliesTo.some((type) => types.includes(type))).map((category) => category.name);
 }
 
+const categoryNamesSchema = z.array(z.string().trim().min(1).max(60)).max(80);
+
+function parseCategoryHint(raw: FormDataEntryValue | null): string[] | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = categoryNamesSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveReferenceDate(raw: FormDataEntryValue | null, now: Date): string {
+  const todayIso = calendarDate(now, BANK_TIMEZONE);
+  if (typeof raw !== "string" || !isCalendarDate(raw) || raw > todayIso) return todayIso;
+  const rawMs = Date.parse(`${raw}T00:00:00Z`);
+  if (!Number.isFinite(rawMs) || now.getTime() - rawMs > MAX_LOOKBACK_DAYS * DAY_MS) return todayIso;
+  return raw;
+}
+
+async function readImageFromForm(
+  form: FormData,
+  now: Date,
+): Promise<ActionResult<{ lines: ExtractedLine[] }>> {
+  if (!isScreenshotImportConfigured()) return { ok: false, error: "Screenshot import is not set up on this server." };
+
+  const file = form.get("image");
+  if (!(file instanceof File) || !file.type.startsWith("image/")) return { ok: false, error: "Choose a screenshot image." };
+  if (file.size > SCREENSHOT_MAX_BYTES) return { ok: false, error: "That screenshot is too large. Try a smaller one." };
+
+  const hintedExpense = parseCategoryHint(form.get("expenseCategories"));
+  const hintedIncome = parseCategoryHint(form.get("incomeCategories"));
+  let expenseCategories = hintedExpense;
+  let incomeCategories = hintedIncome;
+  if (!expenseCategories || !incomeCategories) {
+    const categories = await listCategories();
+    expenseCategories = namesFor(categories, ["expense"]);
+    incomeCategories = namesFor(categories, ["income", "refund"]);
+  }
+
+  const rawLines = await readTransactionScreenshot(
+    { data: Buffer.from(await file.arrayBuffer()).toString("base64"), mimeType: file.type },
+    {
+      today: resolveReferenceDate(form.get("capturedDate"), now),
+      expenseCategories,
+      incomeCategories,
+    },
+  );
+  return { ok: true, data: { lines: resolveRelativeDates(rawLines, BANK_TIMEZONE, now) } };
+}
+
 /** Read every transaction on one screenshot. Writes nothing. */
 export async function extractScreenshot(form: FormData): Promise<ActionResult<{ lines: ExtractedLine[] }>> {
   try {
     await requireUserId();
-    if (!isScreenshotImportConfigured()) return { ok: false, error: "Screenshot import is not set up on this server." };
+    return await readImageFromForm(form, new Date());
+  } catch (error) {
+    return failed(error);
+  }
+}
 
-    const file = form.get("image");
-    if (!(file instanceof File) || !file.type.startsWith("image/")) return { ok: false, error: "Choose a screenshot image." };
-    if (file.size > SCREENSHOT_MAX_BYTES) return { ok: false, error: "That screenshot is too large. Try a smaller one." };
+/**
+ * Single-screenshot fast path: read the image and preload ledger context in
+ * parallel so the review list returns in one round trip instead of two.
+ */
+export async function extractAndPrepareScreenshot(form: FormData): Promise<ActionResult<{ drafts: ImportDraft[] }>> {
+  try {
+    await requireUserId();
+    const now = new Date();
+    const [extracted, accounts, bankNumbers, mainAccountIds, history, categories] = await Promise.all([
+      readImageFromForm(form, now),
+      listActiveAccountBalances(),
+      listAccountBankNumbers(),
+      listMainAccountIds(),
+      listEntryHabitLines(200),
+      listCategories(),
+    ]);
+    if (!extracted.ok) return extracted;
+    if (extracted.data.lines.length === 0) return { ok: true, data: { drafts: [] } };
 
-    const categories = await listCategories();
-    const lines = await readTransactionScreenshot(
-      { data: Buffer.from(await file.arrayBuffer()).toString("base64"), mimeType: file.type },
-      {
-        today: calendarDate(new Date(), BANK_TIMEZONE),
-        expenseCategories: namesFor(categories, ["expense"]),
-        incomeCategories: namesFor(categories, ["income", "refund"]),
-      },
-    );
-    return { ok: true, data: { lines } };
+    const range = ledgerWindow(extracted.data.lines.map((line) => line.date), now);
+    const ledger = range ? await listImportCandidates(range.from, range.to) : [];
+    const drafts = buildImportDrafts(extracted.data.lines, {
+      accounts, bankNumbers, mainAccountIds, history, categories, ledger, timezone: BANK_TIMEZONE, now,
+    });
+    return { ok: true, data: { drafts } };
   } catch (error) {
     return failed(error);
   }
@@ -159,7 +232,14 @@ export async function saveImport(entries: ImportEntry[]): Promise<ActionResult<{
       return rates.get(date)!;
     };
 
-    const rows = [];
+    const validated: Array<{
+      accountId: string;
+      categoryId: string | null;
+      date: string;
+      draft: ImportDraft;
+      occurredAt: Date;
+    }> = [];
+
     for (const entry of parsed.data) {
       const account = accounts.find((candidate) => candidate.accountId === entry.accountId);
       if (!account) return { ok: false, error: "That account is not available. Reload and try again." };
@@ -181,21 +261,29 @@ export async function saveImport(entries: ImportEntry[]): Promise<ActionResult<{
       }
 
       const occurredAt = new Date(draft.occurredAt);
-      const row = buildTransaction(
-        {
-          accountId: account.accountId,
-          type: draft.type,
-          amount: draft.amount,
-          categoryId: entry.categoryId,
-          occurredAt,
-          notes: draft.notes,
-          createdVia: "screenshot",
-        },
-        baseCurrency,
-        await rateOn(entry.line.date, occurredAt),
-      );
-      rows.push({ ...row, user_id: userId });
+      // Kick off distinct historical rate lookups in parallel instead of awaiting per row.
+      rateOn(entry.line.date, occurredAt);
+      validated.push({ accountId: account.accountId, categoryId: entry.categoryId, date: entry.line.date, draft, occurredAt });
     }
+
+    const rows = await Promise.all(
+      validated.map(async ({ accountId, categoryId, date, draft, occurredAt }) => {
+        const row = buildTransaction(
+          {
+            accountId,
+            type: draft.type,
+            amount: draft.amount!,
+            categoryId,
+            occurredAt,
+            notes: draft.notes,
+            createdVia: "screenshot",
+          },
+          baseCurrency,
+          await rateOn(date, occurredAt),
+        );
+        return { ...row, user_id: userId };
+      }),
+    );
 
     const { error } = await context.supabase.from("transactions").insert(rows);
     if (error) return { ok: false, error: error.message };

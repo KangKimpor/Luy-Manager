@@ -1,13 +1,30 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { ExtractedLine, ImportDraft } from "@/lib/domain/screenshot-import";
 import type { AccountBalance, Category } from "@/lib/domain/types";
 
-const mocks = vi.hoisted(() => ({ extract: vi.fn(), prepare: vi.fn(), save: vi.fn(), shrink: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
-vi.mock("@/app/actions/screenshot-import", () => ({ extractScreenshot: mocks.extract, prepareImport: mocks.prepare, saveImport: mocks.save }));
-vi.mock("@/lib/image-shrink", () => ({ shrinkImage: mocks.shrink }));
+const mocks = vi.hoisted(() => ({
+  extract: vi.fn(),
+  extractAndPrepare: vi.fn(),
+  prepare: vi.fn(),
+  save: vi.fn(),
+  shrink: vi.fn(),
+  captureDate: vi.fn(),
+  push: vi.fn(),
+  refresh: vi.fn(),
+}));
+vi.mock("@/app/actions/screenshot-import", () => ({
+  extractScreenshot: mocks.extract,
+  extractAndPrepareScreenshot: mocks.extractAndPrepare,
+  prepareImport: mocks.prepare,
+  saveImport: mocks.save,
+}));
+vi.mock("@/lib/image-shrink", () => ({
+  shrinkImage: mocks.shrink,
+  readScreenshotCaptureDate: mocks.captureDate,
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }) }));
 
 import { ScreenshotImport } from "./screenshot-import";
@@ -33,7 +50,7 @@ const line = (overrides: Partial<ExtractedLine> = {}): ExtractedLine => ({
 function draft(overrides: Partial<ImportDraft> & { line?: ExtractedLine } = {}): ImportDraft {
   const l = overrides.line ?? line();
   return {
-    key: `${l.counterparty}|${l.time}`, line: l, type: l.direction === "paid" ? "expense" : "income",
+    key: `${l.counterparty}|${l.date}|${l.time}`, line: l, type: l.direction === "paid" ? "expense" : "income",
     notes: l.direction === "paid" ? l.counterparty : `From ${l.counterparty}`, occurredAt: "2026-12-17T12:43:00.000Z",
     amount: { minor: 2860, currency: "USD" }, accountId: "usd", accountKnown: true,
     categoryId: "food", categorySource: "history", duplicate: false, include: true, problem: null, ...overrides,
@@ -41,8 +58,7 @@ function draft(overrides: Partial<ImportDraft> & { line?: ExtractedLine } = {}):
 }
 
 async function importWith(drafts: ImportDraft[]) {
-  mocks.extract.mockResolvedValue({ ok: true, data: { lines: drafts.map((d) => d.line) } });
-  mocks.prepare.mockResolvedValue({ ok: true, data: { drafts } });
+  mocks.extractAndPrepare.mockResolvedValue({ ok: true, data: { drafts } });
   const user = userEvent.setup();
   render(<ScreenshotImport accounts={accounts} categories={categories} />);
   await user.upload(screen.getByLabelText("Choose screenshots"), [new File(["x"], "a.png", { type: "image/png" })]);
@@ -53,14 +69,21 @@ async function importWith(drafts: ImportDraft[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.shrink.mockResolvedValue(new Blob(["jpeg"], { type: "image/jpeg" }));
+  mocks.captureDate.mockResolvedValue(null);
 });
 
 describe("ScreenshotImport", () => {
-  test("reads each screenshot, then shows the review list with a count on the button", async () => {
-    await importWith([draft(), draft({ line: line({ counterparty: "KANEL COFFEE", time: "09:10" }), amount: { minor: 450, currency: "USD" }, categoryId: "drinks" })]);
-    expect(mocks.extract).toHaveBeenCalledTimes(1);
-    expect((mocks.extract.mock.calls[0][0] as FormData).get("image")).toBeInstanceOf(Blob);
-    expect(mocks.prepare).toHaveBeenCalledWith([line(), line({ counterparty: "KANEL COFFEE", time: "09:10" })]);
+  test("uses the single-round-trip fast path for one screenshot and shows the count on the button", async () => {
+    mocks.captureDate.mockResolvedValue("2026-12-18");
+    await importWith([
+      draft(),
+      draft({ line: line({ counterparty: "KANEL COFFEE", time: "09:10" }), amount: { minor: 450, currency: "USD" }, categoryId: "drinks" }),
+    ]);
+    expect(mocks.extractAndPrepare).toHaveBeenCalledTimes(1);
+    const form = mocks.extractAndPrepare.mock.calls[0][0] as FormData;
+    expect(form.get("image")).toBeInstanceOf(Blob);
+    expect(form.get("capturedDate")).toBe("2026-12-18");
+    expect(mocks.prepare).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Add 2 entries" })).toBeEnabled();
     expect(screen.getByText("-$28.60")).toBeInTheDocument();
   });
@@ -94,10 +117,37 @@ describe("ScreenshotImport", () => {
     expect(screen.getByText("Check account ..520")).toBeInTheDocument();
   });
 
-  test("a row with a problem cannot be ticked and shows why", async () => {
+  test("a row with an unreadable amount cannot be ticked and shows why", async () => {
     await importWith([draft(), draft({ line: line({ time: "20:00" }), amount: null, include: false, problem: 'Could not read the amount "7,15".' })]);
     expect(screen.getByText('Could not read the amount "7,15".')).toBeInTheDocument();
     expect(screen.getAllByRole("checkbox").filter((box) => (box as HTMLInputElement).disabled)).toHaveLength(1);
+  });
+
+  test("a future-dated row can be moved to an earlier date inline, unlocking it to save", async () => {
+    mocks.save.mockResolvedValue({ ok: true, data: { created: 1 } });
+    const futureLine = line({ counterparty: "CHHENGHEANG SAO", date: "2099-12-19", time: "11:14" });
+    const user = await importWith([
+      draft({ line: futureLine, include: false, problem: "That date is in the future." }),
+    ]);
+
+    expect(screen.getByText("That date is in the future.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add 0 entries" })).toBeDisabled();
+
+    const dateInput = screen.getByLabelText("Date for CHHENGHEANG SAO");
+    fireEvent.change(dateInput, { target: { value: "2026-12-18" } });
+
+    expect(screen.queryByText("That date is in the future.")).not.toBeInTheDocument();
+    const saveButton = screen.getByRole("button", { name: "Add 1 entry" });
+    expect(saveButton).toBeEnabled();
+    await user.click(saveButton);
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/transactions"));
+    expect(mocks.save).toHaveBeenCalledWith([
+      expect.objectContaining({
+        accountId: "usd",
+        categoryId: "food",
+        line: expect.objectContaining({ counterparty: "CHHENGHEANG SAO", date: "2026-12-18", time: "11:14" }),
+      }),
+    ]);
   });
 
   test("saves the ticked rows with their chosen account and category, then opens Activity", async () => {
@@ -108,7 +158,7 @@ describe("ScreenshotImport", () => {
     expect(mocks.save).toHaveBeenCalledWith([{ key: draft().key, accountId: "usd", categoryId: "food", line: line() }]);
   });
 
-  test("a screenshot that fails to read is reported, and the others still count", async () => {
+  test("multi-screenshot upload reports a failed screenshot while keeping the others", async () => {
     mocks.extract
       .mockResolvedValueOnce({ ok: false, error: "The free AI limit is used up for now. Try again later." })
       .mockResolvedValueOnce({ ok: true, data: { lines: [line()] } });

@@ -6,6 +6,7 @@ import {
   type ImportCandidate,
   type ImportContext,
   normalizeNote,
+  resolveRelativeDates,
 } from "./screenshot-import";
 import type { AccountBalance, Category, EntryHabitLine } from "./types";
 
@@ -214,5 +215,49 @@ describe("buildImportDrafts", () => {
       expect(draft.include).toBe(false);
       expect(draft.problem).toBeTruthy();
     });
+  });
+});
+
+describe("resolveRelativeDates", () => {
+  test("shifts TODAY cards back one day when uploaded the next morning and their clock time is in the future", () => {
+    // 2026-12-19 09:25 in Phnom Penh (02:25Z)
+    const morning = new Date("2026-12-19T02:25:00Z");
+    const lines: ExtractedLine[] = [
+      line({ counterparty: "OEM LYHOUR", date: "2026-12-19", time: "11:29", dateHeader: "today" }),
+      line({ counterparty: "CHHENGHEANG SAO", date: "2026-12-19", time: "11:14", dateHeader: "today" }),
+      line({ counterparty: "DY SOKUNNETA", date: "2026-12-17", time: "20:03", dateHeader: "explicit" }),
+    ];
+
+    const resolved = resolveRelativeDates(lines, TZ, morning);
+    expect(resolved.map((item) => ({ who: item.counterparty, date: item.date, inferred: item.dateInferred }))).toEqual([
+      { who: "OEM LYHOUR", date: "2026-12-18", inferred: true },
+      { who: "CHHENGHEANG SAO", date: "2026-12-18", inferred: true },
+      { who: "DY SOKUNNETA", date: "2026-12-17", inferred: undefined },
+    ]);
+
+    const drafts = buildImportDrafts(resolved, context({ now: morning }));
+    expect(drafts.every((d) => d.problem === null && d.include)).toBe(true);
+  });
+
+  test("leaves relative dates alone when none fall in the future, and never shifts explicit dates", () => {
+    const evening = new Date("2026-12-19T14:00:00Z"); // 21:00 in Phnom Penh
+    const lines: ExtractedLine[] = [
+      line({ counterparty: "OEM LYHOUR", date: "2026-12-19", time: "11:29", dateHeader: "today" }),
+      line({ counterparty: "FUTURE EXPLICIT", date: "2026-12-25", time: "11:29", dateHeader: "explicit" }),
+    ];
+
+    const resolved = resolveRelativeDates(lines, TZ, evening);
+    expect(resolved[0].date).toBe("2026-12-19");
+    expect(resolved[0].dateInferred).toBeUndefined();
+    expect(resolved[1].date).toBe("2026-12-25");
+  });
+
+  test("does not shift TODAY earlier than an explicit date header on the same screenshot", () => {
+    const morning = new Date("2026-12-19T02:25:00Z");
+    const lines: ExtractedLine[] = [
+      line({ date: "2026-12-19", time: "11:29", dateHeader: "today" }),
+      line({ date: "2026-12-19", time: "08:00", dateHeader: "explicit" }),
+    ];
+    expect(resolveRelativeDates(lines, TZ, morning)[0].date).toBe("2026-12-19");
   });
 });

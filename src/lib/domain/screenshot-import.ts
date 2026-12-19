@@ -6,7 +6,7 @@
  * duplicate) are testable without either.
  */
 
-import { calendarDate, calendarDateTimeToInstant } from "@/lib/calendar";
+import { calendarDate, calendarDateTimeToInstant, shiftCalendarDate } from "@/lib/calendar";
 import { CURRENCY_META, type CurrencyCode, type Money, parseAmount } from "@/lib/money";
 
 import { resolveCategory } from "./categories";
@@ -30,6 +30,8 @@ export interface ImportCandidate {
   createdVia?: string;
 }
 
+export type DateHeaderKind = "today" | "yesterday" | "explicit";
+
 /** One transaction as the model read it off a screenshot. Every field is still text. */
 export interface ExtractedLine {
   direction: "paid" | "received";
@@ -44,6 +46,10 @@ export interface ExtractedLine {
   date: string;
   /** HH:MM, 24-hour. */
   time: string;
+  /** Whether the card sat under a relative header ("TODAY"/"YESTERDAY") or an explicit date. */
+  dateHeader?: DateHeaderKind;
+  /** True when a relative header was shifted back because its clock time was in the future. */
+  dateInferred?: boolean;
   /** The model's pick from the user's own category names, if any. */
   categoryGuess: string | null;
 }
@@ -338,6 +344,58 @@ function isInLedger(
     if (candidate.day === lineDay) return true;
   }
   return false;
+}
+
+/**
+ * Resolve relative ("TODAY" / "YESTERDAY") dates on one screenshot when the
+ * screenshot was captured on an earlier day than it was uploaded.
+ *
+ * For example, a screenshot taken on 18 Dec shows "TODAY" above 11:29 AM cards.
+ * Uploaded on 19 Dec at 09:25 AM without capture metadata, those cards land at
+ * 19 Dec 11:29 (in the future). Shifting the screenshot's relative headers back
+ * one day puts them on 18 Dec while keeping explicit date headers untouched.
+ */
+export function resolveRelativeDates(
+  lines: readonly ExtractedLine[],
+  timezone: string,
+  now: Date,
+): ExtractedLine[] {
+  const hasRelativeFuture = lines.some((line) => {
+    if (line.dateHeader !== "today" && line.dateHeader !== "yesterday") return false;
+    try {
+      const instant = calendarDateTimeToInstant(`${line.date}T${line.time}`, timezone);
+      return instant.getTime() > now.getTime() + FUTURE_GRACE_MS;
+    } catch {
+      return false;
+    }
+  });
+  if (!hasRelativeFuture) return [...lines];
+
+  // Do not shift a "TODAY" card earlier than an explicit date header on the same screenshot.
+  let newestExplicit: string | null = null;
+  for (const line of lines) {
+    if (line.dateHeader === "explicit" && (!newestExplicit || line.date > newestExplicit)) {
+      newestExplicit = line.date;
+    }
+  }
+
+  const shifted: ExtractedLine[] = [];
+  for (const line of lines) {
+    if (line.dateHeader !== "today" && line.dateHeader !== "yesterday") {
+      shifted.push(line);
+      continue;
+    }
+    try {
+      const earlier = shiftCalendarDate(line.date, -1);
+      if (line.dateHeader === "today" && newestExplicit && earlier < newestExplicit) {
+        return [...lines];
+      }
+      shifted.push({ ...line, date: earlier, dateInferred: true });
+    } catch {
+      return [...lines];
+    }
+  }
+  return shifted;
 }
 
 /** Review drafts for every distinct line, in the order the lines arrived. */

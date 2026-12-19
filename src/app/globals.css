@@ -3633,6 +3633,177 @@ details[open] summary .disclosure-icon {
   }
 }
 
+/* Screenshot import review list and frosted action dock. */
+.import-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -10px -8px -10px -10px;
+  flex-shrink: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.import-check:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.import-check-circle {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--color-border-subtle);
+  background: transparent;
+  color: var(--color-on-action);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    transform 240ms var(--ease-spring),
+    background-color var(--dur-fade) ease,
+    border-color var(--dur-fade) ease,
+    opacity var(--dur-fade) ease;
+}
+
+.import-check:active:not(:has(input:disabled)) .import-check-circle {
+  transform: scale(0.88);
+  transition-duration: 0ms;
+}
+
+.import-check input:checked + .import-check-circle {
+  background: var(--color-brand);
+  border-color: var(--color-brand);
+}
+
+.import-check input:disabled + .import-check-circle {
+  opacity: 0.35;
+}
+
+.import-check input:focus-visible + .import-check-circle {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.import-select-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.import-select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 30px 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-fill);
+  color: var(--color-ink);
+  font-size: 14px;
+  line-height: 18px;
+  letter-spacing: -0.012em;
+  font-weight: 500;
+  appearance: none;
+  -webkit-appearance: none;
+  text-overflow: ellipsis;
+  transition: background-color var(--dur-fade) ease, box-shadow var(--dur-fade) ease;
+}
+
+.import-select:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 1px;
+}
+
+.import-select.is-attention {
+  background: var(--color-warning-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 35%, transparent);
+}
+
+.import-select-chevron {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--color-ink-muted);
+}
+
+.import-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-fill);
+  color: var(--color-ink-muted);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  transition:
+    background-color var(--dur-fade) ease,
+    color var(--dur-fade) ease,
+    transform 240ms var(--ease-spring);
+}
+
+.import-pill-btn:hover {
+  color: var(--color-ink);
+}
+
+.import-pill-btn:active {
+  transform: scale(0.95);
+  transition-duration: 0ms;
+}
+
+.import-pill-btn.is-warning {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.import-dock {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 40;
+  background: var(--material-thick);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top: 0.5px solid var(--color-hairline);
+  box-shadow: 0 -8px 24px rgb(0 0 0 / 0.08);
+  padding: 12px max(var(--gutter), env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(var(--gutter), env(safe-area-inset-left, 0px));
+}
+
+@media (min-width: 1024px) {
+  .import-dock {
+    left: 15rem;
+    padding-inline: 32px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .import-dock {
+    background: var(--color-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .import-dock {
+    background: var(--color-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-top: 1px solid var(--color-border-subtle);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-check-circle,
+  .import-pill-btn {
+    transition: opacity 150ms ease, background-color 150ms ease;
+    transform: none !important;
+  }
+}
+
 /* Main content padding: phone gutters (16px) & clearance for floating chrome; Mac-like desktop. */
 .app-main {
   width: 100%;

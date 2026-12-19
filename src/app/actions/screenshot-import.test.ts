@@ -25,7 +25,7 @@ vi.mock("@/lib/rates/repository", () => ({ loadUsdKhrRate: mocks.rate }));
 vi.mock("@/lib/telegram/report-refresh", () => ({ queueTelegramReportRefresh: mocks.telegram }));
 
 import { ScreenshotReadError } from "@/lib/ai/screenshot-reader";
-import { extractScreenshot, prepareImport, saveImport } from "./screenshot-import";
+import { extractAndPrepareScreenshot, extractScreenshot, prepareImport, saveImport } from "./screenshot-import";
 
 const USD = "11111111-2222-4333-8444-555555555555";
 const KHR = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -96,9 +96,49 @@ describe("extractScreenshot", () => {
     expect(mocks.read).not.toHaveBeenCalled();
   });
 
+  test("uses capturedDate and category hints from form data to avoid an extra DB read", async () => {
+    mocks.read.mockResolvedValue([line]);
+    const data = form(jpeg());
+    data.set("capturedDate", "2026-12-18");
+    data.set("expenseCategories", JSON.stringify(["Food", "Drinks"]));
+    data.set("incomeCategories", JSON.stringify(["Refund"]));
+
+    expect(await extractScreenshot(data)).toEqual({ ok: true, data: { lines: [line] } });
+    expect(mocks.categories).not.toHaveBeenCalled();
+    expect(mocks.read.mock.calls[0][1]).toMatchObject({
+      today: "2026-12-18",
+      expenseCategories: ["Food", "Drinks"],
+      incomeCategories: ["Refund"],
+    });
+  });
+
+  test("ignores a future capturedDate and falls back to today", async () => {
+    mocks.read.mockResolvedValue([line]);
+    const data = form(jpeg());
+    data.set("capturedDate", "2099-01-01");
+    await extractScreenshot(data);
+    expect(mocks.read.mock.calls[0][1].today).not.toBe("2099-01-01");
+  });
+
   test("passes the reader's own message through", async () => {
     mocks.read.mockRejectedValue(new ScreenshotReadError("The free AI limit is used up for now. Try again later."));
     expect(await extractScreenshot(form(jpeg()))).toEqual({ ok: false, error: "The free AI limit is used up for now. Try again later." });
+  });
+});
+
+describe("extractAndPrepareScreenshot", () => {
+  const jpeg = () => new File([new Uint8Array([1, 2, 3])], "shot.jpg", { type: "image/jpeg" });
+
+  test("extracts and prepares drafts in a single action call", async () => {
+    mocks.read.mockResolvedValue([line]);
+    const result = await extractAndPrepareScreenshot(form(jpeg()));
+    expect(result.ok && result.data.drafts[0]).toMatchObject({
+      accountId: USD,
+      categoryId: FOOD,
+      categorySource: "ai",
+      include: true,
+    });
+    expect(mocks.candidates).toHaveBeenCalledTimes(1);
   });
 });
 

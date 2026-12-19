@@ -192,5 +192,7 @@ export const extractedLineSchema = z.object({
   accountNumber: z.string().regex(/^\d{6,20}$/),
   date: isoDateSchema,
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  dateHeader: z.enum(["today", "yesterday", "explicit"]).optional(),
+  dateInferred: z.boolean().optional(),
   categoryGuess: z.string().trim().max(60).nullable(),
 });
