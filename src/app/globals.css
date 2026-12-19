@@ -3617,10 +3617,66 @@ details[open] summary .disclosure-icon {
   }
 }
 
+/* Solid page canvas ensures ViewTransition snapshots never capture transparent gaps over the outgoing screen. */
+.app-page-surface {
+  background-color: var(--color-surface-muted);
+}
+
+/* Suppress mount fades while a ViewTransition is capturing so incoming snapshots start at full opacity. */
+html:active-view-transition .page-enter,
+html:active-view-transition .form-enter {
+  animation: none;
+}
+
 /* Route transitions: never block rapid taps, and keep page reveals crisp and GPU-composited. */
 ::view-transition,
 ::view-transition-group(*) {
   pointer-events: none;
+}
+
+/* Override the UA plus-lighter blend mode so overlapping old/new screens never ghost through each other. */
+::view-transition-old(.page),
+::view-transition-new(.page),
+::view-transition-old(.page-push),
+::view-transition-new(.page-push),
+::view-transition-old(.page-pop),
+::view-transition-new(.page-pop),
+::view-transition-old(.page-modal),
+::view-transition-new(.page-modal),
+::view-transition-old(.page-dismiss),
+::view-transition-new(.page-dismiss),
+::view-transition-old(.skeleton-out) {
+  mix-blend-mode: normal;
+}
+
+/* Clip taller outgoing pages (like Home behind /add) to the active transition box. */
+::view-transition-group(.page-push),
+::view-transition-group(.page-pop),
+::view-transition-group(.page-modal),
+::view-transition-group(.page-dismiss),
+::view-transition-image-pair(.page-push),
+::view-transition-image-pair(.page-pop),
+::view-transition-image-pair(.page-modal),
+::view-transition-image-pair(.page-dismiss) {
+  overflow: clip;
+}
+
+::view-transition-image-pair(.page),
+::view-transition-image-pair(.page-push),
+::view-transition-image-pair(.page-pop),
+::view-transition-image-pair(.page-modal),
+::view-transition-image-pair(.page-dismiss) {
+  isolation: isolate;
+}
+
+/* Paint an opaque surface behind top-layer snapshots so shorter incoming screens cover taller outgoing ones. */
+::view-transition-new(.page),
+::view-transition-new(.page-push),
+::view-transition-new(.page-modal),
+::view-transition-old(.page-pop),
+::view-transition-old(.page-dismiss) {
+  background-color: var(--color-surface-muted);
+  min-height: 100%;
 }
 
 /* Tab switches crossfade cleanly without directional travel. */
@@ -3629,10 +3685,12 @@ details[open] summary .disclosure-icon {
 }
 
 ::view-transition-old(.page) {
+  z-index: 1;
   animation: route-out 130ms var(--ease-out-ui) both;
 }
 
 ::view-transition-new(.page) {
+  z-index: 2;
   animation: route-in 170ms var(--ease-out-ui) both;
 }
 
@@ -3680,6 +3738,7 @@ details[open] summary .disclosure-icon {
 
 ::view-transition-new(.page-modal) {
   z-index: 2;
+  box-shadow: 0 -10px 28px rgb(0 0 0 / 0.18);
   animation: vt-modal-new 340ms var(--ease-spring) both;
 }
 
@@ -3689,6 +3748,7 @@ details[open] summary .disclosure-icon {
 
 ::view-transition-old(.page-dismiss) {
   z-index: 2;
+  box-shadow: 0 -10px 28px rgb(0 0 0 / 0.18);
   animation: vt-dismiss-old 290ms var(--ease-spring) both;
 }
 
@@ -3721,10 +3781,12 @@ details[open] summary .disclosure-icon {
   }
 
   ::view-transition-new(.page-modal) {
+    box-shadow: none;
     animation: vt-modal-new-desk 240ms var(--ease-spring) both;
   }
 
   ::view-transition-old(.page-dismiss) {
+    box-shadow: none;
     animation: vt-dismiss-old-desk 200ms var(--ease-out-ui) both;
   }
 
@@ -3800,13 +3862,16 @@ details[open] summary .disclosure-icon {
 }
 
 @keyframes vt-push-old {
-  from {
+  0% {
     transform: translateX(0);
     opacity: 1;
   }
-  to {
+  70% {
+    opacity: 0.45;
+  }
+  100% {
     transform: translateX(-18%);
-    opacity: 0.72;
+    opacity: 0;
   }
 }
 
@@ -3884,13 +3949,16 @@ details[open] summary .disclosure-icon {
 }
 
 @keyframes vt-modal-old {
-  from {
+  0% {
     transform: scale(1);
     opacity: 1;
   }
-  to {
+  65% {
+    opacity: 0.35;
+  }
+  100% {
     transform: scale(0.96);
-    opacity: 0.72;
+    opacity: 0;
   }
 }
 

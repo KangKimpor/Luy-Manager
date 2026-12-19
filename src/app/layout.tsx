@@ -123,7 +123,7 @@ export default async function RootLayout({
               default: "none",
             }}
           >
-            <div className="mx-auto max-w-[1120px]">{children}</div>
+            <div className="app-page-surface mx-auto max-w-[1120px]">{children}</div>
           </ViewTransition>
         </main>
 
