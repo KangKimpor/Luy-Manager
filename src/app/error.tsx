@@ -1,6 +1,6 @@
 "use client";
 
-import { RefreshCw, TriangleAlert } from "@/components/app-icon";
+import { RefreshCw, TriangleAlert } from "@/components/app-icon-shell";
 import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";

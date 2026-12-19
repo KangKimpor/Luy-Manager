@@ -233,6 +233,53 @@ export function roundToCashStep(m: Money): Money {
   return money(sign * Math.round(magnitude / cashStep) * cashStep, m.currency);
 }
 
+interface LocaleMoneyFormatters {
+  readonly integer: Intl.NumberFormat;
+  readonly decimalSeparator: string;
+  readonly fixed: Map<number, Intl.NumberFormat>;
+}
+
+const LOCALE_FORMATTERS = new Map<string, LocaleMoneyFormatters>();
+const MAX_LOCALE_CACHE = 32;
+
+/**
+ * Cache Intl.NumberFormat instances per locale. Constructing a fresh
+ * NumberFormat and calling formatToParts() on every formatMoney() call
+ * dominates SSR and list rendering CPU time.
+ */
+function getLocaleFormatters(locale: string): LocaleMoneyFormatters {
+  const cached = LOCALE_FORMATTERS.get(locale);
+  if (cached) return cached;
+
+  const integer = new Intl.NumberFormat(locale);
+  const decimalSeparator =
+    integer.formatToParts(1.1).find((part) => part.type === "decimal")?.value ?? ".";
+  const entry: LocaleMoneyFormatters = { integer, decimalSeparator, fixed: new Map() };
+
+  if (LOCALE_FORMATTERS.size >= MAX_LOCALE_CACHE) {
+    const oldest = LOCALE_FORMATTERS.keys().next().value;
+    if (oldest !== undefined) LOCALE_FORMATTERS.delete(oldest);
+  }
+  LOCALE_FORMATTERS.set(locale, entry);
+  return entry;
+}
+
+function getFixedFormatter(
+  entry: LocaleMoneyFormatters,
+  locale: string,
+  decimals: number,
+): Intl.NumberFormat {
+  let formatter = entry.fixed.get(decimals);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    entry.fixed.set(decimals, formatter);
+  }
+  return formatter;
+}
+
 /** Locale-aware display string, e.g. "$5.25" or "12,000៛". */
 export function formatMoney(
   m: Money,
@@ -240,17 +287,23 @@ export function formatMoney(
 ): string {
   const { showSymbol = true, locale = "en-US" } = options;
   const meta = CURRENCY_META[m.currency];
+  const formatters = getLocaleFormatters(locale);
 
-  const magnitude = BigInt(Math.abs(m.minor));
-  const scale = BigInt(minorUnitScale(m.currency));
-  const fraction = String(magnitude % scale).padStart(meta.decimals, "0");
-  const separator = new Intl.NumberFormat(locale).formatToParts(1.1).find(part => part.type === "decimal")?.value ?? ".";
-  const body = m.currency === "KHR"
-    ? `${(magnitude / scale).toLocaleString(locale)}${magnitude % scale === BigInt(0) ? "" : `${separator}${fraction}`}`
-    : Math.abs(toMajor(m)).toLocaleString(locale, {
-    minimumFractionDigits: meta.decimals,
-    maximumFractionDigits: meta.decimals,
-  });
+  let body: string;
+  if (m.currency === "KHR") {
+    const abs = Math.abs(m.minor);
+    const scale = minorUnitScale("KHR");
+    const remainder = abs % scale;
+    const whole = (abs - remainder) / scale;
+    if (remainder === 0) {
+      body = formatters.integer.format(whole);
+    } else {
+      const fraction = String(remainder).padStart(meta.decimals, "0");
+      body = `${formatters.integer.format(whole)}${formatters.decimalSeparator}${fraction}`;
+    }
+  } else {
+    body = getFixedFormatter(formatters, locale, meta.decimals).format(Math.abs(toMajor(m)));
+  }
 
   const sign = m.minor < 0 ? "-" : "";
   if (!showSymbol) return `${sign}${body}`;

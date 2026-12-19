@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "@/components/app-icon";
+import { Trash2 } from "@/components/app-icon-ui";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 

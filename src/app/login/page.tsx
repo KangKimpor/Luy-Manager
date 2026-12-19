@@ -1,5 +1,5 @@
 import { AppLink as Link } from "@/components/app-link";
-import Image from "next/image";
+import { AppMark } from "@/components/app-mark";
 
 import { LoginForm } from "@/components/login-form";
 import { buttonVariants } from "@/components/ui/button";
@@ -24,7 +24,7 @@ export default async function LoginPage(props: {
   return (
     <div className="login-page page-enter stagger-children space-y-8">
       <header className="pt-8 text-center">
-        <Image src="/icon.svg" alt="" width={64} height={64} className="mx-auto mb-5 rounded-2xl" />
+        <AppMark size={64} className="mx-auto mb-5 rounded-2xl" />
         <p className="text-brand mb-3 text-sm font-semibold">Luy Manager</p>
         <h1 className="t-large-title text-ink">Money, made clearer.</h1>
         <p className="text-ink-muted mt-2 text-sm">

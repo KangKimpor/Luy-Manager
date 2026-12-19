@@ -2,7 +2,7 @@
 
 import { useState, type MouseEvent } from "react";
 
-import { ChevronLeft, ChevronRight } from "@/components/app-icon";
+import { ChevronLeft, ChevronRight } from "@/components/app-icon-shell";
 import { AppLink as Link } from "@/components/app-link";
 import { monthFromParam } from "@/lib/period";
 import { cn } from "@/lib/utils";

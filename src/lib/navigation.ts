@@ -1,4 +1,4 @@
-import { ChartNoAxesColumn, ExpenseList, House, PieChart, Settings, Wallet } from "@/components/app-icon";
+import { ChartNoAxesColumn, ExpenseList, House, PieChart, Settings, Wallet } from "@/components/app-icon-shell";
 
 export const MAIN_NAV = [
   { href: "/", label: "Home", icon: House },

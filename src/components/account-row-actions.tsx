@@ -1,6 +1,6 @@
 "use client";
 
-import { Archive, ArchiveRestore, Ellipsis, Pencil, Trash2 } from "@/components/app-icon";
+import { Archive, ArchiveRestore, Ellipsis, Pencil, Trash2 } from "@/components/app-icon-ui";
 import { AppLink as Link } from "@/components/app-link";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useRef, useState, useTransition } from "react";

@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, TriangleAlert } from "@/components/app-icon";
+import { TriangleAlert } from "@/components/app-icon-shell";
+import { Check } from "@/components/app-icon-ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 

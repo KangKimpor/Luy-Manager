@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Activity, CheckCircle2, Loader2 } from "@/components/app-icon";
+import { Loader2 } from "@/components/app-icon-shell";
+import { Activity, CheckCircle2 } from "@/components/app-icon-ui";
 import { checkTelegramStatus } from "@/app/actions/telegram";
 import type { TelegramStatus } from "@/lib/telegram/status";
 

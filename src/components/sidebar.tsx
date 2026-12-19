@@ -2,10 +2,9 @@
 
 import { useState, type MouseEvent } from "react";
 import { usePathname } from "next/navigation";
-import Image from "next/image";
-
-import { Plus } from "@/components/app-icon";
+import { Plus } from "@/components/app-icon-shell";
 import { AppLink as Link } from "@/components/app-link";
+import { AppMark } from "@/components/app-mark";
 import { SIDEBAR_NAV, isNavActive } from "@/lib/navigation";
 
 function isPlainLeftClick(event: MouseEvent<HTMLAnchorElement>): boolean {
@@ -39,7 +38,7 @@ export function Sidebar() {
         onClick={(event) => selectOptimistically(event, "/")}
         className="text-ink mb-6 flex items-center gap-2.5 rounded-xl px-2 py-1 text-lg font-bold tracking-tight"
       >
-        <Image src="/icon.svg" alt="" width={30} height={30} className="shrink-0 rounded-lg" />
+        <AppMark size={30} className="shrink-0 rounded-lg" />
         <span>Luy Manager</span>
       </Link>
 

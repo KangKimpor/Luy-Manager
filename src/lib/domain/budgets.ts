@@ -172,13 +172,8 @@ function wholeDays(ms: number): number {
   return Math.sign(ms) * Math.round(Math.abs(ms) / MS_PER_DAY);
 }
 
-export function periodPace(
-  period: DateWindow,
-  now: Date = new Date(),
-  timezone?: string,
-): PeriodPace {
+function periodPaceForToday(period: DateWindow, today: Date): PeriodPace {
   const totalDays = Math.max(1, wholeDays(period.to.getTime() - period.from.getTime()));
-  const today = calendarToday(now, timezone);
 
   if (today < period.from) {
     return { totalDays, elapsedDays: 0, elapsedShare: null };
@@ -194,6 +189,14 @@ export function periodPace(
     elapsedDays,
     elapsedShare: elapsedDays / totalDays,
   };
+}
+
+export function periodPace(
+  period: DateWindow,
+  now: Date = new Date(),
+  timezone?: string,
+): PeriodPace {
+  return periodPaceForToday(period, calendarToday(now, timezone));
 }
 
 export function computePaceStatus(
@@ -268,16 +271,14 @@ export function spentForBudget(
   return { spent: money(minor, budget.currency), period };
 }
 
-/** Combine a budget with its actual spending. */
-export function budgetProgress(
+function buildBudgetProgress(
   budget: Budget,
-  transactions: readonly LedgerLine[],
-  rate: ExchangeRate = DEFAULT_RATE,
-  now: Date = new Date(),
-  timezone?: string,
+  spent: Money,
+  period: DateWindow,
+  paceToday: Date,
+  todayForRemaining: Date,
 ): BudgetProgress {
   const limit = money(budget.amount, budget.currency);
-  const { spent, period } = spentForBudget(budget, transactions, rate, now);
 
   const fraction = limit.minor === 0 ? 0 : spent.minor / limit.minor;
   const fillRatio = Math.min(1, Math.max(0, fraction));
@@ -289,10 +290,9 @@ export function budgetProgress(
         ? "warning"
         : "under";
 
-  const pace = periodPace(period, now, timezone);
+  const pace = periodPaceForToday(period, paceToday);
   const paceStatus = computePaceStatus(fraction, pace.elapsedShare, spent.minor > limit.minor);
 
-  const todayForRemaining = timezone ? calendarToday(now, timezone) : startOfDay(now);
   const daysRemaining = Math.max(
     0,
     Math.ceil((period.to.getTime() - todayForRemaining.getTime()) / MS_PER_DAY) - 1,
@@ -315,6 +315,20 @@ export function budgetProgress(
   };
 }
 
+/** Combine a budget with its actual spending. */
+export function budgetProgress(
+  budget: Budget,
+  transactions: readonly LedgerLine[],
+  rate: ExchangeRate = DEFAULT_RATE,
+  now: Date = new Date(),
+  timezone?: string,
+): BudgetProgress {
+  const { spent, period } = spentForBudget(budget, transactions, rate, now);
+  const paceToday = calendarToday(now, timezone);
+  const todayForRemaining = timezone ? paceToday : startOfDay(now);
+  return buildBudgetProgress(budget, spent, period, paceToday, todayForRemaining);
+}
+
 /**
  * Every active budget with its progress, worst first.
  *
@@ -328,9 +342,89 @@ export function summarizeBudgets(
   now: Date = new Date(),
   timezone?: string,
 ): BudgetProgress[] {
-  return budgets
-    .filter((budget) => budget.isActive)
-    .map((budget) => budgetProgress(budget, transactions, rate, now, timezone))
+  const active: Array<{
+    budget: Budget;
+    period: DateWindow;
+    fromMs: number;
+    toMs: number;
+    spentMinor: number;
+  }> = [];
+  const byCategory = new Map<string, number[]>();
+  const overallIndices: number[] = [];
+  let minFromMs = Infinity;
+  let maxToMs = -Infinity;
+
+  for (const budget of budgets) {
+    if (!budget.isActive) continue;
+    const period = currentPeriod(budget, now);
+    const fromMs = period.from.getTime();
+    const toMs = period.to.getTime();
+    if (fromMs < minFromMs) minFromMs = fromMs;
+    if (toMs > maxToMs) maxToMs = toMs;
+
+    const index = active.length;
+    active.push({ budget, period, fromMs, toMs, spentMinor: 0 });
+    if (budget.categoryId === null) {
+      overallIndices.push(index);
+    } else {
+      const list = byCategory.get(budget.categoryId);
+      if (list) list.push(index);
+      else byCategory.set(budget.categoryId, [index]);
+    }
+  }
+
+  if (active.length === 0) return [];
+
+  // Single pass over the ledger instead of scanning and re-parsing dates per budget.
+  for (const transaction of transactions) {
+    if (transaction.type === "transfer") continue;
+    const categoryIndices =
+      transaction.categoryId !== null ? byCategory.get(transaction.categoryId) : undefined;
+    if (!categoryIndices && overallIndices.length === 0) continue;
+
+    const atMs = Date.parse(transaction.occurredAt);
+    if (atMs < minFromMs || atMs >= maxToMs) continue;
+
+    let usdMinor: number | undefined;
+    let khrMinor: number | undefined;
+    const valueIn = (currency: CurrencyCode): number => {
+      if (currency === "USD") {
+        if (usdMinor === undefined) usdMinor = amountInBase(transaction, "USD", rate).minor;
+        return usdMinor;
+      }
+      if (khrMinor === undefined) khrMinor = amountInBase(transaction, "KHR", rate).minor;
+      return khrMinor;
+    };
+
+    if (categoryIndices) {
+      for (const idx of categoryIndices) {
+        const entry = active[idx];
+        if (atMs < entry.fromMs || atMs >= entry.toMs) continue;
+        const value = valueIn(entry.budget.currency);
+        if (value < 0) entry.spentMinor += -value;
+      }
+    }
+    for (const idx of overallIndices) {
+      const entry = active[idx];
+      if (atMs < entry.fromMs || atMs >= entry.toMs) continue;
+      const value = valueIn(entry.budget.currency);
+      if (value < 0) entry.spentMinor += -value;
+    }
+  }
+
+  const paceToday = calendarToday(now, timezone);
+  const todayForRemaining = timezone ? paceToday : startOfDay(now);
+
+  return active
+    .map((entry) =>
+      buildBudgetProgress(
+        entry.budget,
+        money(entry.spentMinor, entry.budget.currency),
+        entry.period,
+        paceToday,
+        todayForRemaining,
+      ),
+    )
     .sort((a, b) => b.fraction - a.fraction);
 }
 

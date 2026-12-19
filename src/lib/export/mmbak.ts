@@ -24,10 +24,26 @@ const GROUPS = [
   { id: "3", name: "Loan", order: 109, status: 5 },
 ];
 
-function localDay(iso: string, timezone: string): string {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(iso));
-  const part = (name: string) => parts.find((p) => p.type === name)!.value;
-  return `${part("year")}-${part("month")}-${part("day")}`;
+function makeLocalDayFormatter(timezone: string): (date: Date) => string {
+  // Reuse one DateTimeFormat per export instead of constructing one per row.
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return (date: Date) => {
+    const parts = formatter.formatToParts(date);
+    let year = "";
+    let month = "";
+    let day = "";
+    for (const part of parts) {
+      if (part.type === "year") year = part.value;
+      else if (part.type === "month") month = part.value;
+      else if (part.type === "day") day = part.value;
+    }
+    return `${year}-${month}-${day}`;
+  };
 }
 
 /** A new Core Data database, never a renamed JSON file or a copy of the user's backup. */
@@ -38,26 +54,59 @@ export async function buildMmbak(data: AccountExport): Promise<Uint8Array> {
   try {
     const path = join(directory, "export.mmbak");
     db = new DatabaseSync(path);
-    db.exec("PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = DELETE;");
+    // Ephemeral export file deleted on failure; skipping per-statement fsync
+    // during build cuts export latency without changing the output file format.
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = DELETE; PRAGMA synchronous = OFF;");
+    db.exec("BEGIN");
     for (const statement of template.schema) db.exec(statement);
+    db.exec("COMMIT");
     const timestamp = new Date(data.exportedAt).getTime();
+    const localDay = makeLocalDayFormatter(data.timezone);
     const counts = new Map<string, number>();
-    const inserts = new Map<string, { columns: Array<{ name: string; type: string }>; run: (...values: SQLInputValue[]) => unknown }>();
+    const entities = new Map<
+      string,
+      {
+        entityId: number;
+        table: string;
+        columns: Array<{ name: string; defaultValue: 0 | null }>;
+        params: SQLInputValue[];
+        run: (...values: SQLInputValue[]) => unknown;
+      }
+    >();
     for (const entity of template.entities) {
       const table = `Z${entity.name.toUpperCase()}`;
-      const columns = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string; type: string }>;
+      const rawColumns = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string; type: string }>;
+      const columns = rawColumns.map((c) => ({
+        name: c.name,
+        defaultValue: (/^(INTEGER|INT|FLOAT)/.test(c.type) ? 0 : null) as 0 | null,
+      }));
       const statement = db.prepare(`INSERT INTO ${table} (${columns.map((c) => c.name).join(",")}) VALUES (${columns.map(() => "?").join(",")})`);
-      inserts.set(table, { columns, run: (...values) => statement.run(...values) });
+      entities.set(entity.name, {
+        entityId: entity.id,
+        table,
+        columns,
+        params: new Array<SQLInputValue>(columns.length),
+        run: (...values) => statement.run(...values),
+      });
       counts.set(table, 0);
     }
     function insert(entityName: string, values: Record<string, SQLInputValue>) {
-      const entity = template.entities.find((e) => e.name === entityName)!;
-      const table = `Z${entityName.toUpperCase()}`;
-      const id = counts.get(table)! + 1;
-      const common = { Z_PK: id, Z_ENT: entity.id, Z_OPT: 1, ZISDEL: 0, ZISSYNCED: 0, ZSYNCVERSION: 0, ZUTIME: timestamp, ...values };
-      const { columns, run } = inserts.get(table)!;
-      run(...columns.map((c) => c.name in common ? common[c.name as keyof typeof common] : /^(INTEGER|INT|FLOAT)/.test(c.type) ? 0 : null));
-      counts.set(table, id);
+      const spec = entities.get(entityName)!;
+      const id = counts.get(spec.table)! + 1;
+      const { columns, params } = spec;
+      for (let i = 0; i < columns.length; i += 1) {
+        const col = columns[i];
+        const name = col.name;
+        if (name in values) params[i] = values[name];
+        else if (name === "Z_PK") params[i] = id;
+        else if (name === "Z_ENT") params[i] = spec.entityId;
+        else if (name === "Z_OPT") params[i] = 1;
+        else if (name === "ZISDEL" || name === "ZISSYNCED" || name === "ZSYNCVERSION") params[i] = 0;
+        else if (name === "ZUTIME") params[i] = timestamp;
+        else params[i] = col.defaultValue;
+      }
+      spec.run(...params);
+      counts.set(spec.table, id);
     }
     db.exec("BEGIN");
     const uid = (currency: CurrencyCode) => `${data.baseCurrency}_${currency}`;
@@ -82,17 +131,30 @@ export async function buildMmbak(data: AccountExport): Promise<Uint8Array> {
     const accounts = new Map(data.accounts.map((a) => [a.id, a]));
     const merchants = new Map(data.merchants.map((m) => [m.id, m.name]));
     const groups = new Map<string, typeof data.transactions>();
-    for (const tx of data.transactions) if (tx.transferGroupId) groups.set(tx.transferGroupId, [...(groups.get(tx.transferGroupId) ?? []), tx]);
+    for (const tx of data.transactions) {
+      if (!tx.transferGroupId) continue;
+      const list = groups.get(tx.transferGroupId);
+      if (list) list.push(tx);
+      else groups.set(tx.transferGroupId, [tx]);
+    }
     const splits = new Map<string, typeof data.splits>();
-    for (const split of data.splits) splits.set(split.transactionId, [...(splits.get(split.transactionId) ?? []), split]);
+    for (const split of data.splits) {
+      const list = splits.get(split.transactionId);
+      if (list) list.push(split);
+      else splits.set(split.transactionId, [split]);
+    }
     const tenders = new Map<string, typeof data.tenders>();
-    for (const tender of data.tenders) tenders.set(tender.transactionId, [...(tenders.get(tender.transactionId) ?? []), tender]);
+    for (const tender of data.tenders) {
+      const list = tenders.get(tender.transactionId);
+      if (list) list.push(tender);
+      else tenders.set(tender.transactionId, [tender]);
+    }
     const firstDate = data.transactions.reduce((date, t) => t.occurredAt < date ? t.occurredAt : date, data.exportedAt);
     for (const account of data.accounts) {
       if (!account.openingBalance) continue;
       const native = absolute(money(account.openingBalance, account.currency));
-      const date = new Date(firstDate).getTime() - 1000;
-      insert("InOutCome", { ZUID: `opening:${account.id}`, ZASSETUID: account.id, ZCURRENCYUID: uid(account.currency), ZDO_TYPE: account.openingBalance < 0 ? "8" : "7", ZCATEGORYUID: "-4", ZCONTENT: "Opening balance", ZAMOUNT: toMajor(convert(native, data.baseCurrency, data.rate)), ZAMOUNTACCOUNT: toMajor(native), ZAMOUNTSUB: toMajor(native), ZDATE: (date - CORE_DATA_EPOCH) / 1000, ZTXDATESTR: localDay(new Date(date).toISOString(), data.timezone), ZZDATA2: JSON.stringify({ source: "luy-manager", openingBalance: account.openingBalance, currency: account.currency }) });
+      const date = new Date(new Date(firstDate).getTime() - 1000);
+      insert("InOutCome", { ZUID: `opening:${account.id}`, ZASSETUID: account.id, ZCURRENCYUID: uid(account.currency), ZDO_TYPE: account.openingBalance < 0 ? "8" : "7", ZCATEGORYUID: "-4", ZCONTENT: "Opening balance", ZAMOUNT: toMajor(convert(native, data.baseCurrency, data.rate)), ZAMOUNTACCOUNT: toMajor(native), ZAMOUNTSUB: toMajor(native), ZDATE: (date.getTime() - CORE_DATA_EPOCH) / 1000, ZTXDATESTR: localDay(date), ZZDATA2: JSON.stringify({ source: "luy-manager", openingBalance: account.openingBalance, currency: account.currency }) });
     }
     for (const tx of data.transactions) {
       const native = absolute(money(tx.amount, tx.currency));
@@ -104,13 +166,14 @@ export async function buildMmbak(data: AccountExport): Promise<Uint8Array> {
         throw new Error("A transfer is incomplete. Reload your ledger before exporting.");
       }
       const other = pair?.find((leg) => leg.id !== tx.id);
+      const occurredDate = new Date(tx.occurredAt);
       insert("InOutCome", {
         ZUID: tx.id, ZASSETUID: tx.accountId, ZASSET_NIC: accounts.get(tx.accountId)!.name,
         ZCURRENCYUID: uid(tx.currency), ZCATEGORYUID: category && categoryIds.has(category) ? category : null,
         ZDO_TYPE: tx.type === "transfer" ? direction ? "3" : "4" : tx.type === "adjustment" ? direction ? "8" : "7" : String(direction),
         ZAMOUNT: toMajor(base), ZAMOUNTACCOUNT: toMajor(native), ZAMOUNTSUB: toMajor(native),
         ZCONTENT: merchants.get(tx.merchantId ?? "") ?? tx.notes ?? "", ZMEMO: tx.notes,
-        ZDATE: (new Date(tx.occurredAt).getTime() - CORE_DATA_EPOCH) / 1000, ZTXDATESTR: localDay(tx.occurredAt, data.timezone),
+        ZDATE: (occurredDate.getTime() - CORE_DATA_EPOCH) / 1000, ZTXDATESTR: localDay(occurredDate),
         ZTOASSETUID: other?.accountId ?? null, ZTXUIDTRANS: tx.transferGroupId,
         // Preserve Luy-only details without guessing at undocumented target fields.
         ZZDATA2: JSON.stringify({ source: "luy-manager", transaction: tx, splits: splits.get(tx.id) ?? [], tenders: tenders.get(tx.id) ?? [] }),

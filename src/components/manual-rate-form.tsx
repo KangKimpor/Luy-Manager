@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, LoaderCircle, RotateCcw, TriangleAlert } from "@/components/app-icon";
+import { LoaderCircle, TriangleAlert } from "@/components/app-icon-shell";
+import { Check, RotateCcw } from "@/components/app-icon-ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 

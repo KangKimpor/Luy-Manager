@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, X } from "@/components/app-icon";
+import { Search, X } from "@/components/app-icon-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 

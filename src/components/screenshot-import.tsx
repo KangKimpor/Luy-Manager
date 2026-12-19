@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { extractScreenshot, prepareImport, saveImport } from "@/app/actions/screenshot-import";
-import { LoaderCircle, TriangleAlert } from "@/components/app-icon";
+import { LoaderCircle, TriangleAlert } from "@/components/app-icon-shell";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 import { withActionFeedback } from "@/lib/action-feedback";

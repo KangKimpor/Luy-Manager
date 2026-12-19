@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import { LoaderCircle } from "@/components/app-icon";
+import { LoaderCircle } from "@/components/app-icon-shell";
 import type { ComponentPropsWithoutRef } from "react";
 
 import { cn } from "@/lib/utils";

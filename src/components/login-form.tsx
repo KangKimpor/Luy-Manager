@@ -1,6 +1,7 @@
 "use client";
 
-import { Mail, TriangleAlert } from "@/components/app-icon";
+import { TriangleAlert } from "@/components/app-icon-shell";
+import { Mail } from "@/components/app-icon-ui";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";

@@ -96,6 +96,17 @@ export function normalizeNote(text: string): string {
     .replace(/\s+/g, " ");
 }
 
+const AMOUNT_SHAPES = new Map<number, RegExp>();
+
+function amountShapeFor(decimals: number): RegExp {
+  let shape = AMOUNT_SHAPES.get(decimals);
+  if (!shape) {
+    shape = new RegExp(`^(\\d{1,3}(,\\d{3})+|\\d+)(\\.\\d{1,${decimals}})?$`);
+    AMOUNT_SHAPES.set(decimals, shape);
+  }
+  return shape;
+}
+
 /**
  * Read a printed amount strictly.
  *
@@ -106,8 +117,7 @@ export function normalizeNote(text: string): string {
 function readAmount(text: string, currency: CurrencyCode): Money | null {
   const trimmed = text.trim();
   const decimals = CURRENCY_META[currency].decimals;
-  const shape = new RegExp(`^(\\d{1,3}(,\\d{3})+|\\d+)(\\.\\d{1,${decimals}})?$`);
-  if (!shape.test(trimmed)) return null;
+  if (!amountShapeFor(decimals).test(trimmed)) return null;
   try {
     const amount = parseAmount(trimmed, currency);
     return amount.minor > 0 ? amount : null;
@@ -124,37 +134,172 @@ function sameDirection(entry: EntryHabitLine, type: "expense" | "income"): boole
   return type === "expense" ? entry.type === "expense" : entry.type === "income" || entry.type === "refund";
 }
 
-function chooseAccount(line: ExtractedLine, ctx: ImportContext): { accountId: string | null; known: boolean } {
-  const open = ctx.accounts.filter((account) => account.isActive && account.currency === line.currency);
-  const remembered = open.find((account) => ctx.bankNumbers[account.accountId] === line.accountNumber);
-  if (remembered) return { accountId: remembered.accountId, known: true };
+interface CurrencyAccountIndex {
+  readonly byBankNumber: Map<string, string>;
+  readonly fallbackAccountId: string | null;
+}
 
-  const main = ctx.mainAccountIds.map((id) => open.find((account) => account.accountId === id)).find(Boolean);
-  const fallback = main ?? [...open].sort((a, b) => b.transactionCount - a.transactionCount || a.sortOrder - b.sortOrder)[0];
-  return { accountId: fallback?.accountId ?? null, known: false };
+interface IndexedCandidate {
+  readonly entry: ImportCandidate;
+  readonly ms: number;
+  normNote?: string;
+  day?: string;
+}
+
+interface PreparedImportIndex {
+  readonly accountsByCurrency: Map<CurrencyCode, CurrencyAccountIndex>;
+  readonly historyWinners: Record<"expense" | "income", Map<string, string>>;
+  readonly eligibleCategories: Record<"expense" | "income", Category[]>;
+  readonly categoryByLowerName: Record<"expense" | "income", Map<string, Category>>;
+  readonly ledgerByKey: Map<string, IndexedCandidate[]>;
+}
+
+function prepareImportIndex(ctx: ImportContext): PreparedImportIndex {
+  const openByCurrency = new Map<CurrencyCode, AccountBalance[]>();
+  for (const account of ctx.accounts) {
+    if (!account.isActive) continue;
+    let list = openByCurrency.get(account.currency);
+    if (!list) {
+      list = [];
+      openByCurrency.set(account.currency, list);
+    }
+    list.push(account);
+  }
+
+  const accountsByCurrency = new Map<CurrencyCode, CurrencyAccountIndex>();
+  for (const [currency, open] of openByCurrency) {
+    const byBankNumber = new Map<string, string>();
+    const openById = new Map<string, AccountBalance>();
+    for (const account of open) {
+      openById.set(account.accountId, account);
+      const bankNumber = ctx.bankNumbers[account.accountId];
+      if (bankNumber && !byBankNumber.has(bankNumber)) {
+        byBankNumber.set(bankNumber, account.accountId);
+      }
+    }
+
+    let fallbackAccountId: string | null = null;
+    for (const id of ctx.mainAccountIds) {
+      if (openById.has(id)) {
+        fallbackAccountId = id;
+        break;
+      }
+    }
+    if (fallbackAccountId === null && open.length > 0) {
+      let best = open[0];
+      for (let i = 1; i < open.length; i += 1) {
+        const candidate = open[i];
+        if (
+          candidate.transactionCount > best.transactionCount ||
+          (candidate.transactionCount === best.transactionCount && candidate.sortOrder < best.sortOrder)
+        ) {
+          best = candidate;
+        }
+      }
+      fallbackAccountId = best.accountId;
+    }
+
+    accountsByCurrency.set(currency, { byBankNumber, fallbackAccountId });
+  }
+
+  // Normalize each history note once instead of per screenshot line.
+  const historyCounts: Record<"expense" | "income", Map<string, Map<string, number>>> = {
+    expense: new Map(),
+    income: new Map(),
+  };
+  for (const entry of ctx.history) {
+    if (!entry.categoryId || !entry.notes) continue;
+    const type: "expense" | "income" | null = sameDirection(entry, "expense")
+      ? "expense"
+      : sameDirection(entry, "income")
+        ? "income"
+        : null;
+    if (!type) continue;
+    const noteKey = normalizeNote(entry.notes);
+    const byNote = historyCounts[type];
+    let counts = byNote.get(noteKey);
+    if (!counts) {
+      counts = new Map();
+      byNote.set(noteKey, counts);
+    }
+    counts.set(entry.categoryId, (counts.get(entry.categoryId) ?? 0) + 1);
+  }
+
+  const historyWinners: Record<"expense" | "income", Map<string, string>> = {
+    expense: new Map(),
+    income: new Map(),
+  };
+  for (const type of ["expense", "income"] as const) {
+    for (const [noteKey, counts] of historyCounts[type]) {
+      let bestId: string | null = null;
+      let bestCount = -1;
+      for (const [categoryId, count] of counts) {
+        if (count > bestCount) {
+          bestCount = count;
+          bestId = categoryId;
+        }
+      }
+      if (bestId !== null) historyWinners[type].set(noteKey, bestId);
+    }
+  }
+
+  const eligibleCategories: Record<"expense" | "income", Category[]> = { expense: [], income: [] };
+  const categoryByLowerName: Record<"expense" | "income", Map<string, Category>> = {
+    expense: new Map(),
+    income: new Map(),
+  };
+  for (const category of ctx.categories) {
+    const lower = category.name.toLowerCase();
+    for (const type of ["expense", "income"] as const) {
+      if (category.appliesTo.includes(type)) {
+        eligibleCategories[type].push(category);
+        if (!categoryByLowerName[type].has(lower)) {
+          categoryByLowerName[type].set(lower, category);
+        }
+      }
+    }
+  }
+
+  const ledgerByKey = new Map<string, IndexedCandidate[]>();
+  for (const entry of ctx.ledger) {
+    const key = `${entry.accountId}\0${entry.amount}`;
+    const item: IndexedCandidate = { entry, ms: Date.parse(entry.occurredAt) };
+    const list = ledgerByKey.get(key);
+    if (list) list.push(item);
+    else ledgerByKey.set(key, [item]);
+  }
+
+  return {
+    accountsByCurrency,
+    historyWinners,
+    eligibleCategories,
+    categoryByLowerName,
+    ledgerByKey,
+  };
+}
+
+function chooseAccount(line: ExtractedLine, index: PreparedImportIndex): { accountId: string | null; known: boolean } {
+  const bucket = index.accountsByCurrency.get(line.currency);
+  if (!bucket) return { accountId: null, known: false };
+  const remembered = bucket.byBankNumber.get(line.accountNumber);
+  if (remembered) return { accountId: remembered, known: true };
+  return { accountId: bucket.fallbackAccountId, known: false };
 }
 
 function chooseCategory(
   line: ExtractedLine,
-  notes: string,
+  normalizedNote: string,
   type: "expense" | "income",
-  ctx: ImportContext,
+  index: PreparedImportIndex,
 ): { categoryId: string | null; categorySource: CategorySource } {
-  const needle = normalizeNote(notes);
-  const counts = new Map<string, number>();
-  for (const entry of ctx.history) {
-    if (!entry.categoryId || !entry.notes || !sameDirection(entry, type)) continue;
-    if (normalizeNote(entry.notes) === needle) counts.set(entry.categoryId, (counts.get(entry.categoryId) ?? 0) + 1);
-  }
-  const fromHistory = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
-  if (fromHistory) return { categoryId: fromHistory[0], categorySource: "history" };
+  const fromHistory = index.historyWinners[type].get(normalizedNote);
+  if (fromHistory) return { categoryId: fromHistory, categorySource: "history" };
 
-  const eligible = ctx.categories.filter((category) => category.appliesTo.includes(type));
   const guess = line.categoryGuess?.trim().toLowerCase();
-  const guessed = guess ? eligible.find((category) => category.name.toLowerCase() === guess) : undefined;
+  const guessed = guess ? index.categoryByLowerName[type].get(guess) : undefined;
   if (guessed) return { categoryId: guessed.id, categorySource: "ai" };
 
-  const keyword = resolveCategory(eligible, line.counterparty);
+  const keyword = resolveCategory(index.eligibleCategories[type], line.counterparty);
   if (keyword) return { categoryId: keyword.id, categorySource: "keyword" };
 
   return { categoryId: null, categorySource: null };
@@ -164,44 +309,62 @@ function isInLedger(
   accountId: string,
   signedMinor: number,
   occurredAt: Date,
-  notes: string,
-  ctx: ImportContext,
+  normalizedNote: string,
+  timezone: string,
+  index: PreparedImportIndex,
 ): boolean {
-  const day = calendarDate(occurredAt, ctx.timezone);
-  const note = normalizeNote(notes);
-  return ctx.ledger.some((entry) => {
-    if (entry.accountId !== accountId || entry.amount !== signedMinor) return false;
-    const at = new Date(entry.occurredAt);
-    if (Math.abs(at.getTime() - occurredAt.getTime()) <= DUPLICATE_WINDOW_MS) {
+  const candidates = index.ledgerByKey.get(`${accountId}\0${signedMinor}`);
+  if (!candidates) return false;
+
+  const occurredMs = occurredAt.getTime();
+  let lineDay: string | undefined;
+
+  for (const candidate of candidates) {
+    const { entry } = candidate;
+    if (Math.abs(candidate.ms - occurredMs) <= DUPLICATE_WINDOW_MS) {
       // An earlier import names its payer exactly, so a different name there is
       // a different person paying the same amount. A hand-typed note proves nothing.
-      const otherPayer = entry.createdVia === "screenshot" && entry.notes !== null && normalizeNote(entry.notes) !== note;
-      return !otherPayer;
+      if (entry.createdVia === "screenshot" && entry.notes !== null) {
+        candidate.normNote ??= normalizeNote(entry.notes);
+        if (candidate.normNote !== normalizedNote) continue;
+      }
+      return true;
     }
-    return calendarDate(at, ctx.timezone) === day && entry.notes !== null && normalizeNote(entry.notes) === note;
-  });
+    if (entry.notes === null) continue;
+    candidate.normNote ??= normalizeNote(entry.notes);
+    if (candidate.normNote !== normalizedNote) continue;
+    lineDay ??= calendarDate(occurredAt, timezone);
+    candidate.day ??= calendarDate(new Date(candidate.ms), timezone);
+    if (candidate.day === lineDay) return true;
+  }
+  return false;
 }
 
 /** Review drafts for every distinct line, in the order the lines arrived. */
 export function buildImportDrafts(lines: readonly ExtractedLine[], ctx: ImportContext): ImportDraft[] {
+  const index = prepareImportIndex(ctx);
   const seen = new Set<string>();
   const drafts: ImportDraft[] = [];
 
   for (const line of lines) {
-    const key = [line.direction, line.accountNumber, line.currency, line.amount.trim(), line.date, line.time, normalizeNote(line.counterparty)].join("|");
+    const normalizedCounterparty = normalizeNote(line.counterparty);
+    const key = [line.direction, line.accountNumber, line.currency, line.amount.trim(), line.date, line.time, normalizedCounterparty].join("|");
     if (seen.has(key)) continue;
     seen.add(key);
 
     const type = typeOf(line);
     const notes = line.direction === "paid" ? line.counterparty.trim() : `From ${line.counterparty.trim()}`;
+    const normalizedNote = line.direction === "paid" ? normalizedCounterparty : normalizeNote(notes);
     const amount = readAmount(line.amount, line.currency);
-    const { accountId, known } = chooseAccount(line, ctx);
-    const category = chooseCategory(line, notes, type, ctx);
+    const { accountId, known } = chooseAccount(line, index);
+    const category = chooseCategory(line, normalizedNote, type, index);
 
     let problem: string | null = null;
     let occurredAt = "";
+    let occurredDate: Date | null = null;
     try {
       const instant = calendarDateTimeToInstant(`${line.date}T${line.time}`, ctx.timezone);
+      occurredDate = instant;
       occurredAt = instant.toISOString();
       if (instant.getTime() > ctx.now.getTime() + FUTURE_GRACE_MS) problem = "That date is in the future.";
     } catch {
@@ -210,8 +373,8 @@ export function buildImportDrafts(lines: readonly ExtractedLine[], ctx: ImportCo
     if (!amount) problem ??= `Could not read the amount "${line.amount}".`;
     if (!accountId) problem ??= `Add a ${line.currency} account first.`;
 
-    const duplicate = !problem && amount !== null && accountId !== null &&
-      isInLedger(accountId, type === "expense" ? -amount.minor : amount.minor, new Date(occurredAt), notes, ctx);
+    const duplicate = !problem && amount !== null && accountId !== null && occurredDate !== null &&
+      isInLedger(accountId, type === "expense" ? -amount.minor : amount.minor, occurredDate, normalizedNote, ctx.timezone, index);
 
     drafts.push({
       key,

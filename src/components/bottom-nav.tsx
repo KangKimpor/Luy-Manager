@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { usePathname } from "next/navigation";
 
-import { Plus } from "@/components/app-icon";
+import { Plus } from "@/components/app-icon-shell";
 import { AppLink as Link } from "@/components/app-link";
 import { MAIN_NAV, isFormRoute, isNavActive } from "@/lib/navigation";
 import { cn } from "@/lib/utils";

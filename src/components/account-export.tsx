@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileSpreadsheet } from "@/components/app-icon";
+import { Download, FileSpreadsheet } from "@/components/app-icon-ui";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 

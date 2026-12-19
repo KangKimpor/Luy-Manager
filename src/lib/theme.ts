@@ -34,4 +34,6 @@ export const APP_COLORS = {
   brand: "#056963",
   background: "#f2f2f7",
   backgroundDark: "#000000",
+  markBackground: "#ffffff",
+  markInk: "#087f78",
 } as const;

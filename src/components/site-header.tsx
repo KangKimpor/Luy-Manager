@@ -2,10 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import Image from "next/image";
-
-import { ChevronLeft, Settings } from "@/components/app-icon";
+import { ChevronLeft, Settings } from "@/components/app-icon-shell";
 import { AppLink as Link } from "@/components/app-link";
+import { AppMark } from "@/components/app-mark";
 import { isFormRoute } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
@@ -146,12 +145,9 @@ export function SiteHeader() {
       <header className={cn("topbar app-chrome-header", scrolled && "is-scrolled")}>
         <div className="topbar-left">
           {isRoot ? (
-            <Image
-              src="/icon.svg"
-              alt="Luy Manager"
-              width={34}
-              height={34}
-              priority
+            <AppMark
+              size={34}
+              label="Luy Manager"
               className="lg:hidden shrink-0 rounded-[10px]"
             />
           ) : (
