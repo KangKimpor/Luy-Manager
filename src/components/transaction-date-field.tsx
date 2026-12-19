@@ -1,10 +1,16 @@
 "use client";
 
 import { CalendarDays } from "@/components/app-icon";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { isCalendarDate, shiftCalendarDate } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
+
+const POPOVER_EXIT_MS = 130;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+}
 
 const SHORT_DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -27,17 +33,52 @@ export function TransactionDateField({ value, today, onChange, compact = false }
   const popoverId = useId();
   const yesterday = shiftCalendarDate(today, -1);
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const cancelCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const openPopover = useCallback(() => {
+    cancelCloseTimer();
+    setClosing(false);
+    setOpen(true);
+  }, [cancelCloseTimer]);
+
+  const closePopover = useCallback(() => {
+    if (prefersReducedMotion()) {
+      cancelCloseTimer();
+      setClosing(false);
+      setOpen(false);
+      return;
+    }
+    setClosing(true);
+    cancelCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setOpen(false);
+      setClosing(false);
+    }, POPOVER_EXIT_MS);
+  }, [cancelCloseTimer]);
+
+  useEffect(() => cancelCloseTimer, [cancelCloseTimer]);
+
+  const isExpanded = open && !closing;
+
   useEffect(() => {
-    if (!compact || !open) return;
+    if (!compact || !isExpanded) return;
     function onPointerDown(event: PointerEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
+        closePopover();
       }
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") closePopover();
     }
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -45,7 +86,7 @@ export function TransactionDateField({ value, today, onChange, compact = false }
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [compact, open]);
+  }, [compact, isExpanded, closePopover]);
 
   if (compact) {
     const label = formatDateChipLabel(value, today, yesterday);
@@ -53,13 +94,13 @@ export function TransactionDateField({ value, today, onChange, compact = false }
       <div ref={containerRef} className="relative shrink-0">
         <button
           type="button"
-          aria-expanded={open}
+          aria-expanded={isExpanded}
           aria-controls={popoverId}
           aria-label={`Date: ${label}`}
-          onClick={() => setOpen((prev) => !prev)}
+          onClick={() => (isExpanded ? closePopover() : openPopover())}
           className={cn(
             "rounded-control flex h-11 items-center gap-1.5 px-3 text-[13px] font-medium whitespace-nowrap transition-colors",
-            open || value !== today ? "bg-brand-soft text-brand" : "bg-fill text-ink",
+            isExpanded || value !== today ? "bg-brand-soft text-brand" : "bg-fill text-ink",
           )}
         >
           <CalendarDays size={15} aria-hidden="true" />
@@ -69,6 +110,7 @@ export function TransactionDateField({ value, today, onChange, compact = false }
         {open ? (
           <div
             id={popoverId}
+            data-state={closing ? "closed" : "open"}
             className="date-popover rounded-card absolute top-full right-0 z-40 mt-2 space-y-2.5 p-3"
           >
             <div className="grid grid-cols-2 gap-2">
@@ -79,7 +121,7 @@ export function TransactionDateField({ value, today, onChange, compact = false }
                   aria-pressed={value === dateOption}
                   onClick={() => {
                     onChange(dateOption);
-                    setOpen(false);
+                    closePopover();
                   }}
                   className={cn(
                     "rounded-pill min-h-11 px-3 text-xs font-medium transition-colors",

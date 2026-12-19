@@ -744,7 +744,7 @@ function ReviewRow({
                     setEditingDate(false);
                   }
                 }}
-                className="bg-surface text-ink border-hairline rounded-lg border px-2.5 py-1 text-xs font-medium"
+                className="bg-surface text-ink border-hairline rounded-lg border px-2.5 py-1 text-base font-medium"
               />
             </div>
           ) : null}

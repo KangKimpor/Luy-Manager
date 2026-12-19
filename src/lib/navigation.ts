@@ -34,3 +34,46 @@ const FORM_ROUTE_PATTERNS: readonly RegExp[] = [
 export function isFormRoute(pathname: string): boolean {
   return FORM_ROUTE_PATTERNS.some((pattern) => pattern.test(pathname));
 }
+
+export type NavTransitionType = "nav" | "nav-push" | "nav-pop" | "nav-modal" | "nav-dismiss";
+
+const ROOT_TAB_ROUTES = new Set<string>(MAIN_NAV.map((item) => item.href));
+
+function normalizePathname(pathname: string): string {
+  const clean = pathname.split(/[?#]/, 1)[0] || "/";
+  return clean.length > 1 && clean.endsWith("/") ? clean.slice(0, -1) : clean;
+}
+
+export function isRootTabRoute(pathname: string): boolean {
+  return ROOT_TAB_ROUTES.has(normalizePathname(pathname));
+}
+
+export function isModalRoute(pathname: string): boolean {
+  const clean = normalizePathname(pathname);
+  return clean === "/add" || clean === "/add/screenshot";
+}
+
+export function classifyNavigation(fromPathname: string, toPathname: string): NavTransitionType {
+  const from = normalizePathname(fromPathname);
+  const to = normalizePathname(toPathname);
+  const fromModal = isModalRoute(from);
+  const toModal = isModalRoute(to);
+
+  if (!fromModal && toModal) return "nav-modal";
+  if (from === "/add" && to === "/add/screenshot") return "nav-push";
+  if (from === "/add/screenshot" && to === "/add") return "nav-pop";
+  if (fromModal && !toModal) return "nav-dismiss";
+
+  const fromRoot = isRootTabRoute(from);
+  const toRoot = isRootTabRoute(to);
+
+  if (fromRoot && toRoot) return "nav";
+  if (fromRoot && !toRoot) return "nav-push";
+  if (!fromRoot && toRoot) return "nav-pop";
+
+  const fromDepth = from.split("/").filter(Boolean).length;
+  const toDepth = to.split("/").filter(Boolean).length;
+  if (toDepth > fromDepth) return "nav-push";
+  if (toDepth < fromDepth) return "nav-pop";
+  return "nav";
+}

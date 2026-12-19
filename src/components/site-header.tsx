@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { addTransitionType, startTransition, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ChevronLeft, Settings } from "@/components/app-icon-shell";
 import { AppLink as Link } from "@/components/app-link";
 import { AppMark } from "@/components/app-mark";
-import { isFormRoute } from "@/lib/navigation";
+import { isFormRoute, isModalRoute } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 /**
@@ -118,9 +118,14 @@ export function SiteHeader() {
     <button
       type="button"
       onClick={() =>
-        window.history.length > 1
-          ? router.back()
-          : router.push(pathname === "/reports/overall" ? "/reports" : "/")
+        startTransition(() => {
+          addTransitionType(isModalRoute(pathname) ? "nav-dismiss" : "nav-pop");
+          if (window.history.length > 1) {
+            router.back();
+          } else {
+            router.push(pathname === "/reports/overall" ? "/reports" : "/");
+          }
+        })
       }
       aria-label="Go back"
       className="icon-btn"

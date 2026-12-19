@@ -11,7 +11,7 @@ const OFFLINE_PAGE = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Offline | Luy Manager</title>
   <style>
     :root { color-scheme: light dark; --surface: #f4f7f5; --ink: #142c32; --brand: #087f78; --on-brand: #fff; }

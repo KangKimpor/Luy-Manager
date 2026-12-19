@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+
 import { MoneyAmount } from "@/components/money-amount";
 import type { DailySpendingBreakdown } from "@/lib/domain/transactions";
 import { formatMoney } from "@/lib/money";
@@ -46,6 +48,7 @@ export function DailySpendingChart({
             <div
               key={day.date}
               title={dayLabel}
+              style={{ "--bar-fill": `${day.heightPercent}%` } as CSSProperties}
               className={cn(
                 "daily-bar-slot",
                 day.isToday && "is-today",
@@ -55,10 +58,7 @@ export function DailySpendingChart({
               )}
             >
               {day.isToday ? <span className="daily-today-dot" aria-hidden="true" /> : null}
-              <span
-                className="daily-bar-fill"
-                style={{ height: `${day.heightPercent}%` }}
-              />
+              <span className="daily-bar-fill" />
             </div>
           );
         })}

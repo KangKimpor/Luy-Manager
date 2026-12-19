@@ -205,6 +205,8 @@ export function HorizontalChoiceRow({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const railRef = useRef<HTMLDivElement>(null);
   const prevSelectedRef = useRef<string | null>(selectedId);
@@ -278,7 +280,7 @@ export function HorizontalChoiceRow({
     triggerRef.current?.focus();
   }
 
-  const sheet = useSheetGesture({ panelRef, onDismiss: closeDialog });
+  const sheet = useSheetGesture({ panelRef, scrimRef, scrollRef: listRef, onDismiss: closeDialog });
 
   /** Leaves the way a flick does. Without a mounted panel there is nothing to animate. */
   function requestClose() {
@@ -400,7 +402,9 @@ export function HorizontalChoiceRow({
         }}
       >
         {open ? (
-          <div ref={panelRef} className="picker-dialog-panel">
+          <>
+            <div ref={scrimRef} className="picker-dialog-scrim" aria-hidden="true" />
+            <div ref={panelRef} className="picker-dialog-panel" {...sheet.panelProps}>
             <div className="sheet-grip" {...sheet.gripProps}>
               <span className="sheet-grabber" aria-hidden="true" />
               <div className="flex items-center justify-between gap-2">
@@ -463,7 +467,7 @@ export function HorizontalChoiceRow({
               </div>
             ) : null}
 
-            <div className="picker-dialog-list">
+            <div ref={listRef} className="picker-dialog-list">
               <div className={cn(collection === "categories" ? "flex flex-wrap gap-2" : "acct-list")}>
                 {filtered.map((option) => {
                   const active = option.id === selectedId;
@@ -529,6 +533,7 @@ export function HorizontalChoiceRow({
               ) : null}
             </div>
           </div>
+          </>
         ) : null}
       </dialog>
     </div>

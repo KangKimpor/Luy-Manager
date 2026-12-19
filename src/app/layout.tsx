@@ -9,6 +9,7 @@ import { BottomNav } from "@/components/bottom-nav";
 import { ServiceWorkerRegistration } from "@/components/service-worker";
 import { SiteHeader } from "@/components/site-header";
 import { Sidebar } from "@/components/sidebar";
+import { ViewportGuard } from "@/components/viewport-guard";
 import { appearanceThemeAttribute, readAppearance } from "@/lib/appearance";
 import { APP_COLORS } from "@/lib/theme";
 
@@ -69,6 +70,8 @@ export const viewport: Viewport = {
   ],
   width: "device-width",
   initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
   interactiveWidget: "resizes-content",
   viewportFit: "cover",
 };
@@ -106,17 +109,27 @@ export default async function RootLayout({
           <SiteHeader />
 
           {/*
-            Only navigations started from a link fade. A refresh, a server action
-            or the back button carries no "nav" type and so swaps in place: the
-            ledger re-rendering after a save must not blink the whole screen.
+            Only navigations tagged with a transition type animate. A refresh or
+            server action carries no nav type and swaps in place so saving does
+            not blink the screen.
           */}
-          <ViewTransition default={{ nav: "page", default: "none" }}>
+          <ViewTransition
+            default={{
+              nav: "page",
+              "nav-push": "page-push",
+              "nav-pop": "page-pop",
+              "nav-modal": "page-modal",
+              "nav-dismiss": "page-dismiss",
+              default: "none",
+            }}
+          >
             <div className="mx-auto max-w-[1120px]">{children}</div>
           </ViewTransition>
         </main>
 
         <BottomNav />
         <ServiceWorkerRegistration />
+        <ViewportGuard />
         <Analytics />
         <SpeedInsights />
       </body>
