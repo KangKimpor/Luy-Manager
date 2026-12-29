@@ -446,7 +446,7 @@ export function StatementImport({
               ))}
               {autoResult.adjustments.map((adjustment) => (
                 <p key={`${adjustment.accountNumber}-${adjustment.date}`} className="text-ink-muted text-xs leading-4">
-                  {`${formatBankNumber(adjustment.accountNumber)}: balance adjustment ${formatMoney(adjustment.amount)} on ${formatShortDay(adjustment.date)}, so the opening balance matches the bank statement.`}
+                  {`${formatBankNumber(adjustment.accountNumber)}: balance adjustment ${formatMoney(adjustment.amount)} on ${formatShortDay(adjustment.date)}, so the balance matches the bank statement ending balance.`}
                 </p>
               ))}
               {autoResult.skipped.map((problem) => (

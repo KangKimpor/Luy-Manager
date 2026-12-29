@@ -5,8 +5,8 @@ import {
   type ExtractedLine,
   type ImportCandidate,
   type ImportContext,
+  endingBalanceGapMinor,
   normalizeNote,
-  openingBalanceGapMinor,
   resolveRelativeDates,
   selectAutoUpdateEntries,
 } from "./screenshot-import";
@@ -306,20 +306,23 @@ describe("selectAutoUpdateEntries", () => {
   });
 });
 
-describe("openingBalanceGapMinor", () => {
-  test("is zero when the app already starts the period at the bank opening balance", () => {
-    // Bank opened at 483.28, app is at 196.43 after posting a net -286.85 in the period.
-    expect(openingBalanceGapMinor(48328, 19643, -28685)).toBe(0);
+describe("endingBalanceGapMinor", () => {
+  test("counts this batch's new rows, which the ledger candidates cannot see yet", () => {
+    // Statement ends at 71.40; the only row (28.60 out) saves in this same batch.
+    expect(endingBalanceGapMinor(7140, 0, 0, -2860)).toBe(10000);
   });
 
-  test("returns the missing amount when the app opening balance was already short", () => {
-    // Same period, but the app had only 409.29 before it: 73.99 short of the bank.
-    expect(openingBalanceGapMinor(48328, 12244, -28685)).toBe(7399);
+  test("returns the shortfall when every statement row already matches but the balance is still off", () => {
+    // USD joint account: bank ends at 196.43, app sits at 122.44 with nothing after the period.
+    expect(endingBalanceGapMinor(19643, 12244, 0, 0)).toBe(7399);
+    // KHR joint account: bank ends at 888,528.00, app sits at 849,028.00.
+    expect(endingBalanceGapMinor(88852800, 84902800, 0, 0)).toBe(3950000);
   });
 
-  test("is zero again once the adjustment (posted before the period) is in the balance", () => {
-    // Adjustment dated before the period lifts the balance but is not in the since-period net.
-    expect(openingBalanceGapMinor(48328, 19643, -28685)).toBe(0);
-    expect(openingBalanceGapMinor(78892800, 88852800, 9960000)).toBe(0);
+  test("ignores transactions posted after the period ends, and is zero once corrected", () => {
+    // A later 800.00 inflow lifts today's balance but not the period-end one.
+    expect(endingBalanceGapMinor(19643, 19643 + 80000, 80000, 0)).toBe(0);
+    // After the adjustment dated at the period end, the same check finds nothing.
+    expect(endingBalanceGapMinor(19643, 19643, 0, 0)).toBe(0);
   });
 });

@@ -5,14 +5,14 @@ import { z } from "zod";
 
 import { isScreenshotImportConfigured, readTransactionScreenshot } from "@/lib/ai/screenshot-reader";
 import { requireUserId } from "@/lib/auth";
-import { calendarDate, calendarDateTimeToInstant, isCalendarDate, shiftCalendarDate } from "@/lib/calendar";
+import { calendarDate, calendarDateTimeToInstant, isCalendarDate } from "@/lib/calendar";
 import { listAccountBankNumbers, listActiveAccountBalances, listMainAccountIds } from "@/lib/data/accounts";
 import { dataContext } from "@/lib/data/client";
 import { getProfile, listCategories } from "@/lib/data/reference";
 import { listEntryHabitLines, listImportCandidates } from "@/lib/data/transactions";
 import {
   buildImportDrafts,
-  openingBalanceGapMinor,
+  endingBalanceGapMinor,
   resolveRelativeDates,
   SCREENSHOT_MAX_BYTES,
   selectAutoUpdateEntries,
@@ -25,7 +25,7 @@ import { PDF_MAX_BYTES } from "@/lib/domain/pdf-text";
 import { parseAbaStatementPdf, type ParsedStatement } from "@/lib/domain/statement-parser";
 import { buildTransaction } from "@/lib/domain/transactions";
 import type { Category } from "@/lib/domain/types";
-import { money, sum, type ExchangeRate, type Money } from "@/lib/money";
+import { money, parseAmount, sum, type ExchangeRate, type Money } from "@/lib/money";
 import { loadUsdKhrRate } from "@/lib/rates/repository";
 import { queueTelegramReportRefresh } from "@/lib/telegram/report-refresh";
 import { extractedLineSchema, failureMessage, firstIssue, uuidSchema } from "@/lib/validation";
@@ -332,7 +332,7 @@ export interface AutoUpdateResult {
   created: number;
   alreadyAdded: number;
   statements: AutoUpdateStatementResult[];
-  /** Opening-balance corrections posted so the app starts each statement where the bank did. */
+  /** Corrections posted so each account ends its statement period where the bank did. */
   adjustments: Array<{ accountNumber: string; currency: ParsedStatement["currency"]; amount: Money; date: string }>;
   /** Statements (or files) nothing was saved from, with the reason why. */
   skipped: Array<{ fileName: string; accountNumber: string | null; reason: string }>;
@@ -350,12 +350,13 @@ export interface AutoUpdateResult {
  * Anything else is reported in `skipped` for the review flow instead of
  * being guessed at.
  *
- * Adding rows alone cannot fix an account whose balance was already off
- * before the statement period: the printed opening balance is compared with
- * the app balance just before the period, and any difference is posted as a
- * visible adjustment dated before the period. That makes the account match
- * the bank statement ending balance, and because the adjustment sits before
- * the period, re-running the same update computes a zero gap.
+ * Adding rows alone cannot fix an account that was already off, whether from
+ * before the period or from entries inside it that the statement rows merely
+ * matched. So the printed ending balance is compared with the app balance at
+ * the period end (including this batch's new rows), and any difference is
+ * posted as a visible adjustment dated at the period end. That lands the
+ * account exactly on the bank ending balance, and because the adjustment
+ * counts toward that balance, re-running computes a zero gap.
  */
 export async function updateStatementsAutomatically(
   form: FormData,
@@ -378,13 +379,13 @@ export async function updateStatementsAutomatically(
     const entriesByKey = new Map<string, AutoUpdateEntry>();
     let alreadyAdded = 0;
     let allCategories: Category[] = [];
-    // One opening check per linked account, anchored on its earliest statement in this batch.
-    const pendingOpenings = new Map<string, {
+    // One ending check per linked account, anchored on its latest statement in this batch.
+    const pendingEndings = new Map<string, {
       accountId: string;
       accountNumber: string;
       currency: ParsedStatement["currency"];
-      periodFrom: string;
-      openingMinor: number;
+      periodTo: string;
+      endingMinor: number;
       currentBalanceMinor: number;
     }>();
 
@@ -449,17 +450,17 @@ export async function updateStatementsAutomatically(
         continue;
       }
 
-      const periodFrom = statement.periodFrom ?? parsed.lines[0]?.date ?? null;
+      const periodTo = statement.periodTo ?? parsed.lines[parsed.lines.length - 1]?.date ?? null;
       const linkedAccount = accounts.find((account) => account.accountId === statement.rememberedAccountId);
-      if (periodFrom && parsed.openingBalance && linkedAccount) {
-        const previous = pendingOpenings.get(linkedAccount.accountId);
-        if (!previous || periodFrom < previous.periodFrom) {
-          pendingOpenings.set(linkedAccount.accountId, {
+      if (periodTo && parsed.endingBalance && linkedAccount) {
+        const previous = pendingEndings.get(linkedAccount.accountId);
+        if (!previous || periodTo > previous.periodTo) {
+          pendingEndings.set(linkedAccount.accountId, {
             accountId: linkedAccount.accountId,
             accountNumber: parsed.accountNumber,
             currency: parsed.currency,
-            periodFrom,
-            openingMinor: parsed.openingBalance.minor,
+            periodTo,
+            endingMinor: parsed.endingBalance.minor,
             currentBalanceMinor: linkedAccount.currentBalance,
           });
         }
@@ -474,22 +475,33 @@ export async function updateStatementsAutomatically(
       }
     }
 
-    // Compute opening gaps against the ledger as it is now, before this
-    // batch saves anything: after saving, the new rows would be counted in
-    // both the current balance and the since-period net.
+    // Compute ending gaps against the ledger as it is now, plus this batch's
+    // new rows (which are not saved yet, so the candidates cannot see them).
     const adjustmentsToPost: Array<{
       accountId: string;
       accountNumber: string;
       currency: ParsedStatement["currency"];
       gapMinor: number;
-      periodFrom: string;
+      periodTo: string;
     }> = [];
-    for (const pending of pendingOpenings.values()) {
-      const periodStart = calendarDateTimeToInstant(`${pending.periodFrom}T00:00`, BANK_TIMEZONE);
-      const since = await listImportCandidates(periodStart, new Date(Date.now() + DAY_MS), [pending.accountId]);
+    for (const pending of pendingEndings.values()) {
+      const periodEnd = new Date(
+        calendarDateTimeToInstant(`${pending.periodTo}T00:00`, BANK_TIMEZONE).getTime() + DAY_MS - 1000,
+      );
+      const after = await listImportCandidates(
+        new Date(periodEnd.getTime() + 1000),
+        new Date(Date.now() + DAY_MS),
+        [pending.accountId],
+      );
       // Candidates were queried for this one account, so they all share its currency.
-      const netSince = sum(since.map((candidate) => money(candidate.amount, pending.currency)), pending.currency).minor;
-      const gapMinor = openingBalanceGapMinor(pending.openingMinor, pending.currentBalanceMinor, netSince);
+      const netAfter = sum(after.map((candidate) => money(candidate.amount, pending.currency)), pending.currency).minor;
+      let netNew = 0;
+      for (const entry of entriesByKey.values()) {
+        if (entry.accountId !== pending.accountId || entry.line.date > pending.periodTo) continue;
+        const magnitude = parseAmount(entry.line.amount, entry.line.currency).minor;
+        netNew += entry.line.direction === "paid" ? -magnitude : magnitude;
+      }
+      const gapMinor = endingBalanceGapMinor(pending.endingMinor, pending.currentBalanceMinor, netAfter, netNew);
       if (gapMinor !== 0) {
         adjustmentsToPost.push({ ...pending, gapMinor });
       }
@@ -518,7 +530,7 @@ export async function updateStatementsAutomatically(
         return {
           ok: false,
           error: created > 0
-            ? `Added ${created} entries, but the opening balance could not be corrected. Connect Supabase to save entries.`
+            ? `Added ${created} entries, but the balance could not be corrected to match the statement. Connect Supabase to save entries.`
             : "Connect Supabase to save entries.",
         };
       }
@@ -533,10 +545,11 @@ export async function updateStatementsAutomatically(
 
       const rows = await Promise.all(
         adjustmentsToPost.map(async (adjustment) => {
-          const periodStart = calendarDateTimeToInstant(`${adjustment.periodFrom}T00:00`, BANK_TIMEZONE);
-          // One second before the period opens: the correction belongs to the
-          // opening balance, and later checks of this period exclude it.
-          const occurredAt = new Date(periodStart.getTime() - 1000);
+          // Last second of the period: the correction counts toward the
+          // period-end balance, so re-running this statement finds no gap.
+          const occurredAt = new Date(
+            calendarDateTimeToInstant(`${adjustment.periodTo}T00:00`, BANK_TIMEZONE).getTime() + DAY_MS - 1000,
+          );
           const rate = await loadUsdKhrRate({ asOf: occurredAt, timezone: BANK_TIMEZONE }).then(
             (snapshot) => snapshot.rate,
           );
@@ -547,7 +560,7 @@ export async function updateStatementsAutomatically(
               amount: money(adjustment.gapMinor, adjustment.currency),
               categoryId: adjustmentCategoryId,
               occurredAt,
-              notes: "Opening balance adjustment to match bank statement",
+              notes: "Balance adjustment to match bank statement ending balance",
               createdVia: "statement",
             },
             baseCurrency,
@@ -557,7 +570,7 @@ export async function updateStatementsAutomatically(
             accountNumber: adjustment.accountNumber,
             currency: adjustment.currency,
             amount: money(adjustment.gapMinor, adjustment.currency),
-            date: shiftCalendarDate(adjustment.periodFrom, -1),
+            date: adjustment.periodTo,
           });
           return { ...row, user_id: userId };
         }),
@@ -568,7 +581,7 @@ export async function updateStatementsAutomatically(
         return {
           ok: false,
           error: created > 0
-            ? `Added ${created} entries, but the opening balance could not be corrected: ${error.message}`
+            ? `Added ${created} entries, but the balance could not be corrected to match the statement: ${error.message}`
             : error.message,
         };
       }

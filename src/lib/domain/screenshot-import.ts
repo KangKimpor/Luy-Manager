@@ -648,21 +648,25 @@ export function selectAutoUpdateEntries(
   return { entries, alreadyAdded, skipped };
 }
 
-/** App balance just before a statement period, from today's balance and everything posted since. */
-export function balanceBeforePeriodMinor(currentBalanceMinor: number, netSincePeriodStartMinor: number): number {
-  return currentBalanceMinor - netSincePeriodStartMinor;
+/** App balance at a statement's period end, from today's balance minus everything posted after it. */
+export function balanceAtPeriodEndMinor(currentBalanceMinor: number, netAfterPeriodEndMinor: number): number {
+  return currentBalanceMinor - netAfterPeriodEndMinor;
 }
 
 /**
- * How far the app's balance at a statement's opening differs from the bank's
- * printed opening balance. Zero when the ledger already starts the period
- * where the bank did; otherwise the correction an opening-balance adjustment
- * (dated before the period, so re-runs compute zero) has to post.
+ * How far the app balance at a statement's end differs from the bank's printed
+ * ending balance, after counting the new rows this batch is about to save.
+ * An adjustment dated at the period end counts toward that balance, so
+ * re-running the same statement computes a zero gap.
  */
-export function openingBalanceGapMinor(
-  openingBalanceMinor: number,
+export function endingBalanceGapMinor(
+  endingBalanceMinor: number,
   currentBalanceMinor: number,
-  netSincePeriodStartMinor: number,
+  netAfterPeriodEndMinor: number,
+  netNewEntriesMinor: number,
 ): number {
-  return openingBalanceMinor - balanceBeforePeriodMinor(currentBalanceMinor, netSincePeriodStartMinor);
+  return (
+    endingBalanceMinor -
+    (balanceAtPeriodEndMinor(currentBalanceMinor, netAfterPeriodEndMinor) + netNewEntriesMinor)
+  );
 }

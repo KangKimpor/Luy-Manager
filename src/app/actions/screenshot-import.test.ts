@@ -436,32 +436,34 @@ describe("extractAndPrepareStatement", () => {
     expect(insert.payload).toMatchObject([
       { created_via: "statement", account_id: USD, amount: -2860, notes: "NOODLE HOUSE · REF# 100FT00001" },
     ]);
-    // The app account started at 0 but the statement opens at 100.00: a visible
-    // adjustment dated before the period brings the opening (and ending) in line.
+    // The app account started at 0 and this batch's only row is 28.60 out, so
+    // without a correction it would end at -28.60 instead of the statement's
+    // 71.40: a visible adjustment at the period end closes exactly that gap.
     expect(first.data.adjustments).toEqual([
-      { accountNumber: "010203405", currency: "USD", amount: { minor: 10000, currency: "USD" }, date: "2026-12-16" },
+      { accountNumber: "010203405", currency: "USD", amount: { minor: 10000, currency: "USD" }, date: "2026-12-17" },
     ]);
     expect(adjustmentInsert.payload).toMatchObject([
       {
         created_via: "statement", account_id: USD, amount: 10000, type: "adjustment",
-        notes: "Opening balance adjustment to match bank statement",
+        notes: "Balance adjustment to match bank statement ending balance",
       },
     ]);
-    expect((adjustmentInsert.payload as Array<Record<string, unknown>>)[0].occurred_at).toMatch(/^2026-12-16T/);
+    expect((adjustmentInsert.payload as Array<Record<string, unknown>>)[0].occurred_at).toMatch(/^2026-12-17T16:59:59/);
 
-    // Re-uploading the same statement adds nothing once the row is in the ledger:
-    // the row matches by REF#, and the opening gap is now zero because the
-    // adjustment lifted the balance without falling inside the period.
+    // Re-uploading adds nothing: the row matches by REF#, and the ending gap
+    // is now zero because the adjustment itself counts toward the period end.
     mocks.accounts.mockResolvedValue([
       { ...account(USD, "USD", "ABA USD"), currentBalance: 7140 },
       account(KHR, "KHR", "ABA KHR"),
     ]);
-    mocks.candidates.mockResolvedValue([
-      {
-        id: "saved-1", accountId: USD, amount: -2860,
-        occurredAt: "2026-12-18T00:00:00.000Z", notes: "NOODLE HOUSE · REF# 100FT00001", createdVia: "statement",
-      },
-    ]);
+    const savedRow = {
+      id: "saved-1", accountId: USD, amount: -2860,
+      occurredAt: "2026-12-18T00:00:00.000Z", notes: "NOODLE HOUSE · REF# 100FT00001", createdVia: "statement",
+    };
+    mocks.candidates.mockImplementation(async (from: Date) =>
+      // The after-period query starts 2026-12-18 00:00 in Phnom Penh (17:00Z Dec 17).
+      from.getTime() >= Date.parse("2026-12-17T17:00:00.000Z") ? [] : [savedRow],
+    );
     const second = await updateStatementsAutomatically(data);
     expect(second.ok).toBe(true);
     if (!second.ok) return;
