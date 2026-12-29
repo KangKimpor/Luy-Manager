@@ -641,6 +641,7 @@ function ReviewRow({
   const [editingDate, setEditingDate] = useState(false);
   const { draft, line, problem } = row;
   const name = line.counterparty;
+  const displayTitle = line.direction === "paid" ? name : `From ${name}`;
   const guessed = !row.categoryTouched && (draft.categorySource === "ai" || draft.categorySource === "keyword");
   const shown = draft.amount ? formatMoney(signedAmount(draft.type, draft.amount)) : line.amount;
   const timeText = row.occurredAt ? SHORT_TIME.format(new Date(row.occurredAt)) : line.time;
@@ -675,7 +676,7 @@ function ReviewRow({
         <div className="min-w-0 flex-1 space-y-2.5">
           <div className="flex items-baseline justify-between gap-3">
             <p className="text-ink truncate text-[15px] leading-5 font-semibold tracking-[-0.014em]">
-              {draft.notes}
+              {displayTitle}
             </p>
             <p
               className={cn(
@@ -702,6 +703,10 @@ function ReviewRow({
             ) : (
               <span className="text-ink-muted">{`${line.date} · ${line.time}`}</span>
             )}
+
+            {line.reference ? (
+              <span className="text-ink-faint font-num">{`REF# ${line.reference}`}</span>
+            ) : null}
 
             {draft.duplicate ? (
               <span

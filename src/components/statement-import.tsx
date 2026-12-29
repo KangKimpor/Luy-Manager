@@ -343,7 +343,7 @@ export function StatementImport({
 
   const fileInput = (
     labelText: string,
-    variant: "primary" | "secondary",
+    variant: "primary" | "secondary" | "ghost",
     size: "full" | "sm",
     mode: "review" | "auto" = "review",
   ) => (
@@ -406,32 +406,34 @@ export function StatementImport({
                 Import ABA PDF statements
               </h2>
               <p className="text-ink-muted text-sm leading-5">
-                Pick one or more ABA Bank PDF statements (up to 4 MB each). Balances are checked automatically, and entries already in the app are skipped.
+                Pick one or more ABA Bank PDF statements (up to 4 MB each). Linked accounts update automatically; new accounts are reviewed first. Entries already in the app are skipped.
               </p>
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1">
             {fileInput("Update automatically", "primary", "full", "auto")}
-            <p className="caption">
-              For statements whose bank account is linked below: every new transaction is added right away, with no row-by-row review.
-            </p>
-            {fileInput("Choose PDF statement", "secondary", "full")}
-            <p className="caption">
-              First time, or a statement whose balances do not match: review every entry before saving.
-            </p>
+            <div className="flex justify-center">
+              {fileInput("Review statements first", "ghost", "sm")}
+            </div>
           </div>
 
-          {autoBusy ? (
-            <div className="flex items-center gap-2 pt-1 text-xs font-medium text-ink-muted" role="status" aria-live="polite">
-              <LoaderCircle className="size-4 animate-spin text-brand" aria-hidden="true" />
-              <span>Updating transactions from your statements...</span>
+          {busy || autoBusy ? (
+            <div className="space-y-2.5 pt-1" role="status" aria-live="polite">
+              <div className="flex items-center gap-2 text-xs font-medium text-ink-muted">
+                <LoaderCircle className="size-4 animate-spin text-brand" aria-hidden="true" />
+                <span>{autoBusy ? "Updating transactions from your statements..." : status}</span>
+              </div>
+              <div className="bg-track h-1.5 w-full overflow-hidden rounded-full">
+                <div className="bg-brand h-full w-full origin-left rounded-full transition-transform duration-300 ease-out" style={{ transform: "scaleX(0.66)" }} />
+              </div>
             </div>
           ) : null}
 
           {autoResult ? (
-            <div className="bg-inflow-soft space-y-1.5 rounded-2xl px-3.5 py-3" role="status">
-              <p className="text-ink text-sm font-semibold">
+            <div className="border-hairline bg-surface-raised space-y-1.5 rounded-card border px-4 py-3.5" role="status">
+              <p className="text-ink flex items-center gap-1.5 text-sm font-semibold">
+                <CheckCircle2 size={16} className="text-inflow shrink-0" aria-hidden="true" />
                 {autoResult.created > 0
                   ? `Added ${entryCount(autoResult.created)}`
                   : "Everything is already up to date"}
@@ -446,7 +448,9 @@ export function StatementImport({
               ))}
               {autoResult.adjustments.map((adjustment) => (
                 <p key={`${adjustment.accountNumber}-${adjustment.date}`} className="text-ink-muted text-xs leading-4">
-                  {`${formatBankNumber(adjustment.accountNumber)}: balance adjustment ${formatMoney(adjustment.amount)} on ${formatShortDay(adjustment.date)}, so the balance matches the bank statement ending balance.`}
+                  {`${formatBankNumber(adjustment.accountNumber)}: balance adjustment `}
+                  <span className="text-inflow font-num tabular font-semibold">{formatMoney(adjustment.amount)}</span>
+                  {` on ${formatShortDay(adjustment.date)}, so the balance matches the bank statement ending balance.`}
                 </p>
               ))}
               {autoResult.skipped.map((problem) => (
@@ -460,13 +464,6 @@ export function StatementImport({
                   View transactions
                 </Link>
               ) : null}
-            </div>
-          ) : null}
-
-          {busy ? (
-            <div className="flex items-center gap-2 pt-1 text-xs font-medium text-ink-muted" role="status" aria-live="polite">
-              <LoaderCircle className="size-4 animate-spin text-brand" aria-hidden="true" />
-              <span>{status}</span>
             </div>
           ) : null}
 
