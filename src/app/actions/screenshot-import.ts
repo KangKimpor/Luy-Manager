@@ -5,13 +5,14 @@ import { z } from "zod";
 
 import { isScreenshotImportConfigured, readTransactionScreenshot } from "@/lib/ai/screenshot-reader";
 import { requireUserId } from "@/lib/auth";
-import { calendarDate, isCalendarDate } from "@/lib/calendar";
+import { calendarDate, calendarDateTimeToInstant, isCalendarDate, shiftCalendarDate } from "@/lib/calendar";
 import { listAccountBankNumbers, listActiveAccountBalances, listMainAccountIds } from "@/lib/data/accounts";
 import { dataContext } from "@/lib/data/client";
 import { getProfile, listCategories } from "@/lib/data/reference";
 import { listEntryHabitLines, listImportCandidates } from "@/lib/data/transactions";
 import {
   buildImportDrafts,
+  openingBalanceGapMinor,
   resolveRelativeDates,
   SCREENSHOT_MAX_BYTES,
   selectAutoUpdateEntries,
@@ -24,7 +25,7 @@ import { PDF_MAX_BYTES } from "@/lib/domain/pdf-text";
 import { parseAbaStatementPdf, type ParsedStatement } from "@/lib/domain/statement-parser";
 import { buildTransaction } from "@/lib/domain/transactions";
 import type { Category } from "@/lib/domain/types";
-import type { ExchangeRate, Money } from "@/lib/money";
+import { money, sum, type ExchangeRate, type Money } from "@/lib/money";
 import { loadUsdKhrRate } from "@/lib/rates/repository";
 import { queueTelegramReportRefresh } from "@/lib/telegram/report-refresh";
 import { extractedLineSchema, failureMessage, firstIssue, uuidSchema } from "@/lib/validation";
@@ -195,7 +196,12 @@ function ledgerWindow(dates: readonly string[], now: Date, lookbackDays = MAX_LO
  */
 async function prepareParsedStatement(
   parsed: ParsedStatement,
-): Promise<{ statement: StatementSummary; drafts: ImportDraft[]; categories: Category[] }> {
+): Promise<{
+  statement: StatementSummary;
+  drafts: ImportDraft[];
+  categories: Category[];
+  accounts: Awaited<ReturnType<typeof listActiveAccountBalances>>;
+}> {
     const now = new Date();
     const range = ledgerWindow(
       parsed.lines.map((line) => line.date),
@@ -268,7 +274,7 @@ async function prepareParsedStatement(
       numberConflict,
     };
 
-    return { statement, drafts, categories };
+    return { statement, drafts, categories, accounts };
 }
 
 /**
@@ -326,6 +332,8 @@ export interface AutoUpdateResult {
   created: number;
   alreadyAdded: number;
   statements: AutoUpdateStatementResult[];
+  /** Opening-balance corrections posted so the app starts each statement where the bank did. */
+  adjustments: Array<{ accountNumber: string; currency: ParsedStatement["currency"]; amount: Money; date: string }>;
   /** Statements (or files) nothing was saved from, with the reason why. */
   skipped: Array<{ fileName: string; accountNumber: string | null; reason: string }>;
 }
@@ -341,12 +349,19 @@ export interface AutoUpdateResult {
  * and time) are skipped, so re-uploading the same statement adds nothing.
  * Anything else is reported in `skipped` for the review flow instead of
  * being guessed at.
+ *
+ * Adding rows alone cannot fix an account whose balance was already off
+ * before the statement period: the printed opening balance is compared with
+ * the app balance just before the period, and any difference is posted as a
+ * visible adjustment dated before the period. That makes the account match
+ * the bank statement ending balance, and because the adjustment sits before
+ * the period, re-running the same update computes a zero gap.
  */
 export async function updateStatementsAutomatically(
   form: FormData,
 ): Promise<ActionResult<AutoUpdateResult>> {
   try {
-    await requireUserId();
+    const userId = await requireUserId();
 
     const files = [...form.getAll("statements"), ...form.getAll("statement")].filter(
       (entry): entry is File => entry instanceof File,
@@ -362,6 +377,16 @@ export async function updateStatementsAutomatically(
     const skipped: AutoUpdateResult["skipped"] = [];
     const entriesByKey = new Map<string, AutoUpdateEntry>();
     let alreadyAdded = 0;
+    let allCategories: Category[] = [];
+    // One opening check per linked account, anchored on its earliest statement in this batch.
+    const pendingOpenings = new Map<string, {
+      accountId: string;
+      accountNumber: string;
+      currency: ParsedStatement["currency"];
+      periodFrom: string;
+      openingMinor: number;
+      currentBalanceMinor: number;
+    }>();
 
     for (const file of files) {
       const looksLikePdf =
@@ -395,7 +420,8 @@ export async function updateStatementsAutomatically(
         continue;
       }
 
-      const { statement, drafts, categories } = await prepareParsedStatement(parsed);
+      const { statement, drafts, categories, accounts } = await prepareParsedStatement(parsed);
+      allCategories = categories;
       const summary: AutoUpdateStatementResult = {
         fileName: file.name,
         accountNumber: parsed.accountNumber,
@@ -423,12 +449,49 @@ export async function updateStatementsAutomatically(
         continue;
       }
 
+      const periodFrom = statement.periodFrom ?? parsed.lines[0]?.date ?? null;
+      const linkedAccount = accounts.find((account) => account.accountId === statement.rememberedAccountId);
+      if (periodFrom && parsed.openingBalance && linkedAccount) {
+        const previous = pendingOpenings.get(linkedAccount.accountId);
+        if (!previous || periodFrom < previous.periodFrom) {
+          pendingOpenings.set(linkedAccount.accountId, {
+            accountId: linkedAccount.accountId,
+            accountNumber: parsed.accountNumber,
+            currency: parsed.currency,
+            periodFrom,
+            openingMinor: parsed.openingBalance.minor,
+            currentBalanceMinor: linkedAccount.currentBalance,
+          });
+        }
+      }
+
       const selection = selectAutoUpdateEntries(drafts, categories);
       summary.added = selection.entries.length;
       summary.alreadyAdded = selection.alreadyAdded;
       alreadyAdded += selection.alreadyAdded;
       for (const entry of selection.entries) {
         if (!entriesByKey.has(entry.key)) entriesByKey.set(entry.key, entry);
+      }
+    }
+
+    // Compute opening gaps against the ledger as it is now, before this
+    // batch saves anything: after saving, the new rows would be counted in
+    // both the current balance and the since-period net.
+    const adjustmentsToPost: Array<{
+      accountId: string;
+      accountNumber: string;
+      currency: ParsedStatement["currency"];
+      gapMinor: number;
+      periodFrom: string;
+    }> = [];
+    for (const pending of pendingOpenings.values()) {
+      const periodStart = calendarDateTimeToInstant(`${pending.periodFrom}T00:00`, BANK_TIMEZONE);
+      const since = await listImportCandidates(periodStart, new Date(Date.now() + DAY_MS), [pending.accountId]);
+      // Candidates were queried for this one account, so they all share its currency.
+      const netSince = sum(since.map((candidate) => money(candidate.amount, pending.currency)), pending.currency).minor;
+      const gapMinor = openingBalanceGapMinor(pending.openingMinor, pending.currentBalanceMinor, netSince);
+      if (gapMinor !== 0) {
+        adjustmentsToPost.push({ ...pending, gapMinor });
       }
     }
 
@@ -448,7 +511,74 @@ export async function updateStatementsAutomatically(
       created += saved.data.created;
     }
 
-    return { ok: true, data: { created, alreadyAdded, statements, skipped } };
+    const adjustments: AutoUpdateResult["adjustments"] = [];
+    if (adjustmentsToPost.length > 0) {
+      const context = await dataContext();
+      if (!context) {
+        return {
+          ok: false,
+          error: created > 0
+            ? `Added ${created} entries, but the opening balance could not be corrected. Connect Supabase to save entries.`
+            : "Connect Supabase to save entries.",
+        };
+      }
+      const profile = await getProfile();
+      const baseCurrency = profile?.baseCurrency ?? "USD";
+      const adjustmentCategoryId =
+        allCategories.find(
+          (category) =>
+            category.name.trim().toLowerCase() === "balance adjustment" &&
+            category.appliesTo.includes("adjustment"),
+        )?.id ?? null;
+
+      const rows = await Promise.all(
+        adjustmentsToPost.map(async (adjustment) => {
+          const periodStart = calendarDateTimeToInstant(`${adjustment.periodFrom}T00:00`, BANK_TIMEZONE);
+          // One second before the period opens: the correction belongs to the
+          // opening balance, and later checks of this period exclude it.
+          const occurredAt = new Date(periodStart.getTime() - 1000);
+          const rate = await loadUsdKhrRate({ asOf: occurredAt, timezone: BANK_TIMEZONE }).then(
+            (snapshot) => snapshot.rate,
+          );
+          const row = buildTransaction(
+            {
+              accountId: adjustment.accountId,
+              type: "adjustment",
+              amount: money(adjustment.gapMinor, adjustment.currency),
+              categoryId: adjustmentCategoryId,
+              occurredAt,
+              notes: "Opening balance adjustment to match bank statement",
+              createdVia: "statement",
+            },
+            baseCurrency,
+            rate,
+          );
+          adjustments.push({
+            accountNumber: adjustment.accountNumber,
+            currency: adjustment.currency,
+            amount: money(adjustment.gapMinor, adjustment.currency),
+            date: shiftCalendarDate(adjustment.periodFrom, -1),
+          });
+          return { ...row, user_id: userId };
+        }),
+      );
+
+      const { error } = await context.supabase.from("transactions").insert(rows);
+      if (error) {
+        return {
+          ok: false,
+          error: created > 0
+            ? `Added ${created} entries, but the opening balance could not be corrected: ${error.message}`
+            : error.message,
+        };
+      }
+      for (const path of ["/", "/accounts", "/transactions", "/add", "/budgets", "/reports", "/reports/overall"]) {
+        revalidatePath(path);
+      }
+      queueTelegramReportRefresh(userId);
+    }
+
+    return { ok: true, data: { created, alreadyAdded, statements, adjustments, skipped } };
   } catch (error) {
     return failed(error);
   }

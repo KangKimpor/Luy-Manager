@@ -432,12 +432,30 @@ describe("extractAndPrepareStatement", () => {
     if (!first.ok) return;
     expect(first.data).toMatchObject({ created: 1, alreadyAdded: 0, skipped: [] });
     expect(first.data.statements[0]).toMatchObject({ accountNumber: "010203405", added: 1, transactionCount: 1 });
-    const [insert] = db.callsTo("transactions", "insert");
+    const [insert, adjustmentInsert] = db.callsTo("transactions", "insert");
     expect(insert.payload).toMatchObject([
       { created_via: "statement", account_id: USD, amount: -2860, notes: "NOODLE HOUSE · REF# 100FT00001" },
     ]);
+    // The app account started at 0 but the statement opens at 100.00: a visible
+    // adjustment dated before the period brings the opening (and ending) in line.
+    expect(first.data.adjustments).toEqual([
+      { accountNumber: "010203405", currency: "USD", amount: { minor: 10000, currency: "USD" }, date: "2026-12-16" },
+    ]);
+    expect(adjustmentInsert.payload).toMatchObject([
+      {
+        created_via: "statement", account_id: USD, amount: 10000, type: "adjustment",
+        notes: "Opening balance adjustment to match bank statement",
+      },
+    ]);
+    expect((adjustmentInsert.payload as Array<Record<string, unknown>>)[0].occurred_at).toMatch(/^2026-12-16T/);
 
-    // Re-uploading the same statement adds nothing once the row is in the ledger.
+    // Re-uploading the same statement adds nothing once the row is in the ledger:
+    // the row matches by REF#, and the opening gap is now zero because the
+    // adjustment lifted the balance without falling inside the period.
+    mocks.accounts.mockResolvedValue([
+      { ...account(USD, "USD", "ABA USD"), currentBalance: 7140 },
+      account(KHR, "KHR", "ABA KHR"),
+    ]);
     mocks.candidates.mockResolvedValue([
       {
         id: "saved-1", accountId: USD, amount: -2860,
@@ -447,8 +465,8 @@ describe("extractAndPrepareStatement", () => {
     const second = await updateStatementsAutomatically(data);
     expect(second.ok).toBe(true);
     if (!second.ok) return;
-    expect(second.data).toMatchObject({ created: 0, alreadyAdded: 1 });
-    expect(db.callsTo("transactions", "insert")).toHaveLength(1);
+    expect(second.data).toMatchObject({ created: 0, alreadyAdded: 1, adjustments: [] });
+    expect(db.callsTo("transactions", "insert")).toHaveLength(2);
   });
 
   test("automatic update saves nothing for an unlinked account and says why", async () => {

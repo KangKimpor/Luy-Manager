@@ -6,6 +6,7 @@ import {
   type ImportCandidate,
   type ImportContext,
   normalizeNote,
+  openingBalanceGapMinor,
   resolveRelativeDates,
   selectAutoUpdateEntries,
 } from "./screenshot-import";
@@ -302,5 +303,23 @@ describe("selectAutoUpdateEntries", () => {
     const selection = selectAutoUpdateEntries(drafts, categories);
     expect(selection.entries).toHaveLength(1);
     expect(selection.entries[0].categoryId).toBeNull();
+  });
+});
+
+describe("openingBalanceGapMinor", () => {
+  test("is zero when the app already starts the period at the bank opening balance", () => {
+    // Bank opened at 483.28, app is at 196.43 after posting a net -286.85 in the period.
+    expect(openingBalanceGapMinor(48328, 19643, -28685)).toBe(0);
+  });
+
+  test("returns the missing amount when the app opening balance was already short", () => {
+    // Same period, but the app had only 409.29 before it: 73.99 short of the bank.
+    expect(openingBalanceGapMinor(48328, 12244, -28685)).toBe(7399);
+  });
+
+  test("is zero again once the adjustment (posted before the period) is in the balance", () => {
+    // Adjustment dated before the period lifts the balance but is not in the since-period net.
+    expect(openingBalanceGapMinor(48328, 19643, -28685)).toBe(0);
+    expect(openingBalanceGapMinor(78892800, 88852800, 9960000)).toBe(0);
   });
 });

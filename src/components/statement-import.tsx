@@ -444,6 +444,11 @@ export function StatementImport({
                   {`${statement.currency ?? ""} ${statement.accountNumber ? formatBankNumber(statement.accountNumber) : statement.fileName}: ${statement.added} new, ${statement.alreadyAdded} already added, ${statement.transactionCount} on the statement.`}
                 </p>
               ))}
+              {autoResult.adjustments.map((adjustment) => (
+                <p key={`${adjustment.accountNumber}-${adjustment.date}`} className="text-ink-muted text-xs leading-4">
+                  {`${formatBankNumber(adjustment.accountNumber)}: balance adjustment ${formatMoney(adjustment.amount)} on ${formatShortDay(adjustment.date)}, so the opening balance matches the bank statement.`}
+                </p>
+              ))}
               {autoResult.skipped.map((problem) => (
                 <p key={`${problem.fileName}-${problem.reason}`} className="text-warning flex items-start gap-2 text-xs font-medium leading-4" role="alert">
                   <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
