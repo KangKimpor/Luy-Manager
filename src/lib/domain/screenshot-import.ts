@@ -579,3 +579,71 @@ export function buildImportDrafts(
 
   return drafts;
 }
+
+/** Generic category a statement row falls back to when no history or keyword matched. */
+export function fallbackCategoryFor(
+  type: "expense" | "income",
+  categories: readonly Category[],
+): Category | null {
+  const wanted = type === "expense" ? "other" : "other income";
+  return (
+    categories.find(
+      (category) => category.name.trim().toLowerCase() === wanted && category.appliesTo.includes(type),
+    ) ?? null
+  );
+}
+
+export interface AutoUpdateEntry {
+  key: string;
+  accountId: string;
+  categoryId: string | null;
+  line: ExtractedLine;
+}
+
+export interface AutoUpdateSelection {
+  entries: AutoUpdateEntry[];
+  /** Rows skipped because the ledger already has them. */
+  alreadyAdded: number;
+  /** Rows skipped because they cannot be saved (problem, no account, unreadable amount). */
+  skipped: number;
+}
+
+/**
+ * Pick the rows an automatic statement update may save without review:
+ * every non-duplicate, problem-free row, with the generic category filled in
+ * where history and keywords found nothing. Identical keys collapse so the
+ * same statement uploaded twice in one batch cannot double-post.
+ */
+export function selectAutoUpdateEntries(
+  drafts: readonly ImportDraft[],
+  categories: readonly Category[],
+): AutoUpdateSelection {
+  const entries: AutoUpdateEntry[] = [];
+  const seenKeys = new Set<string>();
+  let alreadyAdded = 0;
+  let skipped = 0;
+
+  for (const draft of drafts) {
+    if (seenKeys.has(draft.key)) continue;
+    seenKeys.add(draft.key);
+    if (draft.problem || !draft.accountId || !draft.amount) {
+      skipped += 1;
+      continue;
+    }
+    const duplicateOnAccount =
+      draft.duplicate ||
+      (draft.duplicateAccountIds?.includes(draft.accountId) ?? false);
+    if (duplicateOnAccount) {
+      alreadyAdded += 1;
+      continue;
+    }
+    entries.push({
+      key: draft.key,
+      accountId: draft.accountId,
+      categoryId: draft.categoryId ?? fallbackCategoryFor(draft.type, categories)?.id ?? null,
+      line: draft.line,
+    });
+  }
+
+  return { entries, alreadyAdded, skipped };
+}

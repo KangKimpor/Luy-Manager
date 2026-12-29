@@ -14,6 +14,8 @@ import {
   buildImportDrafts,
   resolveRelativeDates,
   SCREENSHOT_MAX_BYTES,
+  selectAutoUpdateEntries,
+  type AutoUpdateEntry,
   type ExtractedLine,
   type ImportContext,
   type ImportDraft,
@@ -187,38 +189,13 @@ function ledgerWindow(dates: readonly string[], now: Date, lookbackDays = MAX_LO
 }
 
 /**
- * Parse an ABA Bank PDF account statement and match it against accounts,
- * history, categories, and existing ledger entries. Writes nothing.
+ * Match a parsed statement against accounts, history, categories, and
+ * existing ledger entries. Writes nothing (the caller decides whether the
+ * drafts go to review or straight to an automatic update).
  */
-export async function extractAndPrepareStatement(
-  form: FormData,
-): Promise<ActionResult<{ statement: StatementSummary; drafts: ImportDraft[] }>> {
-  try {
-    await requireUserId();
-
-    const file = form.get("statement");
-    if (!(file instanceof File)) {
-      return { ok: false, error: "Choose a PDF statement file." };
-    }
-    const looksLikePdf =
-      file.type === "application/pdf" ||
-      file.name.toLowerCase().endsWith(".pdf");
-    if (!looksLikePdf) {
-      return { ok: false, error: "Choose a PDF statement file." };
-    }
-    if (file.size === 0) {
-      return { ok: false, error: "That PDF file is empty." };
-    }
-    if (file.size > PDF_MAX_BYTES) {
-      return { ok: false, error: "That PDF is too large. Try a statement under 4 MB." };
-    }
-
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const parsed = parseAbaStatementPdf(bytes);
-    if (parsed.lines.length > MAX_STATEMENT_LINES) {
-      return { ok: false, error: `This statement has ${parsed.lines.length} rows, above the ${MAX_STATEMENT_LINES}-entry limit.` };
-    }
-
+async function prepareParsedStatement(
+  parsed: ParsedStatement,
+): Promise<{ statement: StatementSummary; drafts: ImportDraft[]; categories: Category[] }> {
     const now = new Date();
     const range = ledgerWindow(
       parsed.lines.map((line) => line.date),
@@ -291,7 +268,187 @@ export async function extractAndPrepareStatement(
       numberConflict,
     };
 
+    return { statement, drafts, categories };
+}
+
+/**
+ * Parse an ABA Bank PDF account statement and match it against accounts,
+ * history, categories, and existing ledger entries. Writes nothing.
+ */
+export async function extractAndPrepareStatement(
+  form: FormData,
+): Promise<ActionResult<{ statement: StatementSummary; drafts: ImportDraft[] }>> {
+  try {
+    await requireUserId();
+
+    const file = form.get("statement");
+    if (!(file instanceof File)) {
+      return { ok: false, error: "Choose a PDF statement file." };
+    }
+    const looksLikePdf =
+      file.type === "application/pdf" ||
+      file.name.toLowerCase().endsWith(".pdf");
+    if (!looksLikePdf) {
+      return { ok: false, error: "Choose a PDF statement file." };
+    }
+    if (file.size === 0) {
+      return { ok: false, error: "That PDF file is empty." };
+    }
+    if (file.size > PDF_MAX_BYTES) {
+      return { ok: false, error: "That PDF is too large. Try a statement under 4 MB." };
+    }
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const parsed = parseAbaStatementPdf(bytes);
+    if (parsed.lines.length > MAX_STATEMENT_LINES) {
+      return { ok: false, error: `This statement has ${parsed.lines.length} rows, above the ${MAX_STATEMENT_LINES}-entry limit.` };
+    }
+
+    const { statement, drafts } = await prepareParsedStatement(parsed);
     return { ok: true, data: { statement, drafts } };
+  } catch (error) {
+    return failed(error);
+  }
+}
+
+const MAX_AUTO_UPDATE_FILES = 10;
+
+export interface AutoUpdateStatementResult {
+  fileName: string;
+  accountNumber: string | null;
+  currency: ParsedStatement["currency"] | null;
+  transactionCount: number;
+  added: number;
+  alreadyAdded: number;
+}
+
+export interface AutoUpdateResult {
+  created: number;
+  alreadyAdded: number;
+  statements: AutoUpdateStatementResult[];
+  /** Statements (or files) nothing was saved from, with the reason why. */
+  skipped: Array<{ fileName: string; accountNumber: string | null; reason: string }>;
+}
+
+/**
+ * Update the ledger from PDF statements with no per-row review.
+ *
+ * A statement only updates automatically when its balances reconciled and its
+ * bank account number is already linked to an active account in the same
+ * currency (linked once through the review import). New rows are saved with
+ * history or keyword categories where found and the generic category
+ * otherwise; rows already in the ledger (matched by bank reference, amount,
+ * and time) are skipped, so re-uploading the same statement adds nothing.
+ * Anything else is reported in `skipped` for the review flow instead of
+ * being guessed at.
+ */
+export async function updateStatementsAutomatically(
+  form: FormData,
+): Promise<ActionResult<AutoUpdateResult>> {
+  try {
+    await requireUserId();
+
+    const files = [...form.getAll("statements"), ...form.getAll("statement")].filter(
+      (entry): entry is File => entry instanceof File,
+    );
+    if (files.length === 0) {
+      return { ok: false, error: "Choose at least one PDF statement." };
+    }
+    if (files.length > MAX_AUTO_UPDATE_FILES) {
+      return { ok: false, error: `Choose at most ${MAX_AUTO_UPDATE_FILES} statements at once.` };
+    }
+
+    const statements: AutoUpdateStatementResult[] = [];
+    const skipped: AutoUpdateResult["skipped"] = [];
+    const entriesByKey = new Map<string, AutoUpdateEntry>();
+    let alreadyAdded = 0;
+
+    for (const file of files) {
+      const looksLikePdf =
+        file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+      if (!looksLikePdf || file.size === 0) {
+        skipped.push({ fileName: file.name, accountNumber: null, reason: "That file is not a readable PDF statement." });
+        continue;
+      }
+      if (file.size > PDF_MAX_BYTES) {
+        skipped.push({ fileName: file.name, accountNumber: null, reason: "That PDF is too large. Try a statement under 4 MB." });
+        continue;
+      }
+
+      let parsed: ParsedStatement;
+      try {
+        parsed = parseAbaStatementPdf(new Uint8Array(await file.arrayBuffer()));
+      } catch (error) {
+        skipped.push({
+          fileName: file.name,
+          accountNumber: null,
+          reason: error instanceof Error ? error.message : "Could not read this statement.",
+        });
+        continue;
+      }
+      if (parsed.lines.length > MAX_STATEMENT_LINES) {
+        skipped.push({
+          fileName: file.name,
+          accountNumber: parsed.accountNumber,
+          reason: `This statement has ${parsed.lines.length} rows, above the ${MAX_STATEMENT_LINES}-entry limit.`,
+        });
+        continue;
+      }
+
+      const { statement, drafts, categories } = await prepareParsedStatement(parsed);
+      const summary: AutoUpdateStatementResult = {
+        fileName: file.name,
+        accountNumber: parsed.accountNumber,
+        currency: parsed.currency,
+        transactionCount: parsed.lines.length,
+        added: 0,
+        alreadyAdded: 0,
+      };
+      statements.push(summary);
+
+      if (!parsed.reconciled) {
+        skipped.push({
+          fileName: file.name,
+          accountNumber: parsed.accountNumber,
+          reason: `Balances do not match${parsed.reconciliationNote ? `: ${parsed.reconciliationNote}` : "."} Nothing was added automatically.`,
+        });
+        continue;
+      }
+      if (!statement.rememberedAccountId) {
+        skipped.push({
+          fileName: file.name,
+          accountNumber: parsed.accountNumber,
+          reason: "This bank account is not linked yet. Link it once with Choose PDF statement, then automatic updates will work.",
+        });
+        continue;
+      }
+
+      const selection = selectAutoUpdateEntries(drafts, categories);
+      summary.added = selection.entries.length;
+      summary.alreadyAdded = selection.alreadyAdded;
+      alreadyAdded += selection.alreadyAdded;
+      for (const entry of selection.entries) {
+        if (!entriesByKey.has(entry.key)) entriesByKey.set(entry.key, entry);
+      }
+    }
+
+    const entries = [...entriesByKey.values()];
+    let created = 0;
+    for (let offset = 0; offset < entries.length; offset += MAX_STATEMENT_LINES) {
+      const chunk = entries.slice(offset, offset + MAX_STATEMENT_LINES);
+      const saved = await saveImport(chunk, { source: "statement" });
+      if (!saved.ok) {
+        return {
+          ok: false,
+          error: created > 0
+            ? `Added ${created} entries, then stopped: ${saved.error}`
+            : saved.error,
+        };
+      }
+      created += saved.data.created;
+    }
+
+    return { ok: true, data: { created, alreadyAdded, statements, skipped } };
   } catch (error) {
     return failed(error);
   }

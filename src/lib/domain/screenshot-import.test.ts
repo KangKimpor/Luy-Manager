@@ -7,6 +7,7 @@ import {
   type ImportContext,
   normalizeNote,
   resolveRelativeDates,
+  selectAutoUpdateEntries,
 } from "./screenshot-import";
 import type { AccountBalance, Category, EntryHabitLine } from "./types";
 
@@ -259,5 +260,47 @@ describe("resolveRelativeDates", () => {
       line({ date: "2026-12-19", time: "08:00", dateHeader: "explicit" }),
     ];
     expect(resolveRelativeDates(lines, TZ, morning)[0].date).toBe("2026-12-19");
+  });
+});
+
+describe("selectAutoUpdateEntries", () => {
+  const withFallbacks = [
+    ...categories,
+    category("other", "Other", ["expense"]),
+    category("other-income", "Other Income", ["income"]),
+  ];
+
+  test("keeps every new row, fills the generic category, and skips duplicates, problems, and repeated keys", () => {
+    const drafts = buildImportDrafts(
+      [
+        line({ counterparty: "PURADAK CHICKEN", reference: "100FTNEW1" }),
+        line({ counterparty: "KANG KIMPOR", direction: "received", amount: "8.00", reference: "100FTNEW2" }),
+        line({ counterparty: "ALREADY SAVED", amount: "3.20", reference: "100FTSAVED" }),
+        line({ counterparty: "FUTURE ROW", date: "2026-12-25", amount: "1.00" }),
+      ],
+      context({
+        ledger: [
+          {
+            id: "saved-1", accountId: "usd", amount: -320,
+            occurredAt: "2026-12-17T12:43:00.000Z", notes: "ALREADY SAVED · REF# 100FTSAVED", createdVia: "statement",
+          },
+        ],
+      }),
+      { preserveAllLines: true, requireKnownAccount: true },
+    );
+    // The same statement uploaded twice in one batch must not double-post.
+    const selection = selectAutoUpdateEntries([...drafts, ...drafts], withFallbacks);
+
+    expect(selection.alreadyAdded).toBe(1);
+    expect(selection.skipped).toBe(1);
+    expect(selection.entries.map((entry) => entry.categoryId)).toEqual(["other", "other-income"]);
+    expect(selection.entries.map((entry) => entry.accountId)).toEqual(["usd", "usd"]);
+  });
+
+  test("leaves the category empty when the user has no generic category", () => {
+    const drafts = buildImportDrafts([line()], context(), { preserveAllLines: true, requireKnownAccount: true });
+    const selection = selectAutoUpdateEntries(drafts, categories);
+    expect(selection.entries).toHaveLength(1);
+    expect(selection.entries[0].categoryId).toBeNull();
   });
 });

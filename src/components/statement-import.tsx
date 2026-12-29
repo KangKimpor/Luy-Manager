@@ -3,9 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 
+import Link from "next/link";
+
 import {
   extractAndPrepareStatement,
   saveImport,
+  updateStatementsAutomatically,
+  type AutoUpdateResult,
   type StatementSummary,
 } from "@/app/actions/screenshot-import";
 import { ChevronDown } from "@/components/app-icon";
@@ -18,6 +22,7 @@ import { calendarDateTimeToInstant, isCalendarDate } from "@/lib/calendar";
 import { formatBankNumber } from "@/lib/domain/accounts";
 import { categoryLabel } from "@/lib/domain/categories";
 import { PDF_MAX_BYTES } from "@/lib/domain/pdf-text";
+import { fallbackCategoryFor } from "@/lib/domain/screenshot-import";
 import type { ExtractedLine, ImportDraft } from "@/lib/domain/screenshot-import";
 import { signedAmount } from "@/lib/domain/transactions";
 import type { AccountBalance, Category } from "@/lib/domain/types";
@@ -123,9 +128,10 @@ function toRows(drafts: readonly ImportDraft[]): StatementRow[] {
  * Add entries from ABA Bank PDF account statements.
  *
  * Parses statements deterministically on the server, verifies opening and
- * ending balances, matches each statement's bank account number to a remembered
- * account (or asks for an explicit link once), and lets the user review every
- * entry before writing to the ledger.
+ * ending balances, and matches each statement's bank account number to a
+ * remembered account (or asks for an explicit link once). Linked statements
+ * can update the ledger automatically; unlinked or unbalanced ones go
+ * through the review list first.
  */
 export function StatementImport({
   accounts,
@@ -145,6 +151,8 @@ export function StatementImport({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [hideDuplicates, setHideDuplicates] = useState(false);
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoResult, setAutoResult] = useState<AutoUpdateResult | null>(null);
 
   const categoriesById = useMemo(
     () => Object.fromEntries(categories.map((category) => [category.id, category])),
@@ -210,6 +218,33 @@ export function StatementImport({
     setRows(toRows(mergedDrafts));
   }
 
+  /**
+   * One-step update for statements whose bank account is already linked:
+   * the server checks balances, skips entries already in the ledger, and
+   * saves everything new. No review list, nothing ticked by hand.
+   */
+  async function readFilesAuto(files: File[]) {
+    if (files.length === 0 || autoBusy) return;
+    setAutoBusy(true);
+    setAutoResult(null);
+    setProblems([]);
+    setSaveError(null);
+
+    const form = new FormData();
+    for (const file of files) form.append("statements", file);
+    const result = await withActionFeedback(
+      () => updateStatementsAutomatically(form),
+      "Could not update from those statements.",
+    );
+    setAutoBusy(false);
+    if (!result.ok) {
+      setProblems([result.error]);
+      return;
+    }
+    setAutoResult(result.data);
+    if (result.data.created > 0) router.refresh();
+  }
+
   function updateRow(key: string, change: Partial<StatementRow>) {
     setRows(
       (current) =>
@@ -255,7 +290,9 @@ export function StatementImport({
   const missingCategoryCount = ticked.filter((row) => !row.categoryId).length;
   const missingAccountCount = ticked.filter((row) => !row.accountId).length;
   const tooManySelected = ticked.length > MAX_SAVE_ENTRIES;
-  const incomplete = missingCategoryCount > 0 || missingAccountCount > 0 || tooManySelected;
+  // A missing category no longer blocks the save: the row goes to the generic
+  // category for its type (see save below), so a whole statement can post at once.
+  const incomplete = missingAccountCount > 0 || tooManySelected;
   const selectableVisible = visibleRows.filter((row) => row.problem === null);
   const allVisibleSelected =
     selectableVisible.length > 0 && selectableVisible.every((row) => row.include);
@@ -287,7 +324,7 @@ export function StatementImport({
           ticked.map((row) => ({
             key: row.draft.key,
             accountId: row.accountId!,
-            categoryId: row.categoryId,
+            categoryId: row.categoryId ?? fallbackCategoryFor(row.draft.type, categories)?.id ?? null,
             line: row.line,
           })),
           { source: "statement" },
@@ -304,7 +341,12 @@ export function StatementImport({
 
   const busy = status !== null;
 
-  const fileInput = (labelText: string, variant: "primary" | "secondary", size: "full" | "sm") => (
+  const fileInput = (
+    labelText: string,
+    variant: "primary" | "secondary",
+    size: "full" | "sm",
+    mode: "review" | "auto" = "review",
+  ) => (
     <label
       className={cn(
         buttonVariants({ variant, size }),
@@ -316,13 +358,14 @@ export function StatementImport({
         type="file"
         accept="application/pdf,.pdf"
         multiple
-        aria-label="Choose PDF statements"
+        aria-label={mode === "auto" ? "Update automatically from PDF statements" : "Choose PDF statements"}
         className="sr-only"
-        disabled={busy || saving}
+        disabled={busy || saving || autoBusy}
         onChange={(event) => {
           const files = [...(event.target.files ?? [])];
           event.target.value = "";
-          void readFiles(files);
+          if (mode === "auto") void readFilesAuto(files);
+          else void readFiles(files);
         }}
       />
     </label>
@@ -363,12 +406,57 @@ export function StatementImport({
                 Import ABA PDF statements
               </h2>
               <p className="text-ink-muted text-sm leading-5">
-                Pick one or more ABA Bank PDF statements (up to 4 MB each). Balances are checked automatically, account numbers are remembered, and nothing is saved until you confirm.
+                Pick one or more ABA Bank PDF statements (up to 4 MB each). Balances are checked automatically, and entries already in the app are skipped.
               </p>
             </div>
           </div>
 
-          {fileInput("Choose PDF statement", "primary", "full")}
+          <div className="space-y-2">
+            {fileInput("Update automatically", "primary", "full", "auto")}
+            <p className="caption">
+              For statements whose bank account is linked below: every new transaction is added right away, with no row-by-row review.
+            </p>
+            {fileInput("Choose PDF statement", "secondary", "full")}
+            <p className="caption">
+              First time, or a statement whose balances do not match: review every entry before saving.
+            </p>
+          </div>
+
+          {autoBusy ? (
+            <div className="flex items-center gap-2 pt-1 text-xs font-medium text-ink-muted" role="status" aria-live="polite">
+              <LoaderCircle className="size-4 animate-spin text-brand" aria-hidden="true" />
+              <span>Updating transactions from your statements...</span>
+            </div>
+          ) : null}
+
+          {autoResult ? (
+            <div className="bg-inflow-soft space-y-1.5 rounded-2xl px-3.5 py-3" role="status">
+              <p className="text-ink text-sm font-semibold">
+                {autoResult.created > 0
+                  ? `Added ${entryCount(autoResult.created)}`
+                  : "Everything is already up to date"}
+              </p>
+              <p className="text-ink-muted text-xs leading-4">
+                {`${autoResult.alreadyAdded} ${autoResult.alreadyAdded === 1 ? "entry was" : "entries were"} already in the app and skipped.`}
+              </p>
+              {autoResult.statements.map((statement) => (
+                <p key={`${statement.accountNumber ?? ""}-${statement.fileName}`} className="text-ink-muted text-xs leading-4">
+                  {`${statement.currency ?? ""} ${statement.accountNumber ? formatBankNumber(statement.accountNumber) : statement.fileName}: ${statement.added} new, ${statement.alreadyAdded} already added, ${statement.transactionCount} on the statement.`}
+                </p>
+              ))}
+              {autoResult.skipped.map((problem) => (
+                <p key={`${problem.fileName}-${problem.reason}`} className="text-warning flex items-start gap-2 text-xs font-medium leading-4" role="alert">
+                  <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{`${problem.fileName}: ${problem.reason}`}</span>
+                </p>
+              ))}
+              {autoResult.created > 0 ? (
+                <Link href="/transactions" className={cn(buttonVariants({ variant: "secondary", size: "sm" }), "mt-1")}>
+                  View transactions
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
 
           {busy ? (
             <div className="flex items-center gap-2 pt-1 text-xs font-medium text-ink-muted" role="status" aria-live="polite">
@@ -632,8 +720,8 @@ export function StatementImport({
                 ) : missingAccountCount > 0 ? (
                   <span className="text-warning font-medium">Choose an account</span>
                 ) : missingCategoryCount > 0 ? (
-                  <span className="text-warning font-medium">
-                    {`${missingCategoryCount} ${missingCategoryCount === 1 ? "needs" : "need"} a category`}
+                  <span className="text-ink-muted font-medium">
+                    {`${missingCategoryCount} without a category ${missingCategoryCount === 1 ? "goes" : "go"} to Other`}
                   </span>
                 ) : ticked.length > 0 ? (
                   <span className="text-inflow font-medium">Ready to save</span>
@@ -764,7 +852,7 @@ function StatementReviewRow({
                 <div className="import-select-wrap">
                   <select
                     aria-label={`Category for ${name}`}
-                    className={cn("import-select", needsCategory && "is-attention")}
+                    className="import-select"
                     value={row.categoryId ?? ""}
                     onChange={(event) => onChange({ categoryId: event.target.value || null, categoryTouched: true })}
                   >
@@ -781,8 +869,8 @@ function StatementReviewRow({
                   <p className="text-ink-muted mt-1 px-1 text-[11px]">(guess)</p>
                 ) : null}
                 {needsCategory ? (
-                  <p id={!needsAccount ? noteId : undefined} className="text-warning mt-1 px-1 text-[11px] font-medium">
-                    Choose a category
+                  <p id={!needsAccount ? noteId : undefined} className="text-ink-muted mt-1 px-1 text-[11px]">
+                    Saved as Other unless you pick one
                   </p>
                 ) : null}
               </div>

@@ -31,6 +31,7 @@ import {
   extractScreenshot,
   prepareImport,
   saveImport,
+  updateStatementsAutomatically,
 } from "./screenshot-import";
 
 const USD = "11111111-2222-4333-8444-555555555555";
@@ -419,5 +420,52 @@ describe("extractAndPrepareStatement", () => {
     const valid = new FormData();
     valid.set("statement", statementPdfFile());
     expect(await extractAndPrepareStatement(valid)).toEqual({ ok: false, error: "Sign in to continue." });
+  });
+
+  test("automatic update saves new rows for a linked account and skips them when already saved", async () => {
+    mocks.numbers.mockResolvedValue({ [USD]: "010203405" });
+    const data = new FormData();
+    data.append("statements", statementPdfFile());
+
+    const first = await updateStatementsAutomatically(data);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.data).toMatchObject({ created: 1, alreadyAdded: 0, skipped: [] });
+    expect(first.data.statements[0]).toMatchObject({ accountNumber: "010203405", added: 1, transactionCount: 1 });
+    const [insert] = db.callsTo("transactions", "insert");
+    expect(insert.payload).toMatchObject([
+      { created_via: "statement", account_id: USD, amount: -2860, notes: "NOODLE HOUSE · REF# 100FT00001" },
+    ]);
+
+    // Re-uploading the same statement adds nothing once the row is in the ledger.
+    mocks.candidates.mockResolvedValue([
+      {
+        id: "saved-1", accountId: USD, amount: -2860,
+        occurredAt: "2026-12-18T00:00:00.000Z", notes: "NOODLE HOUSE · REF# 100FT00001", createdVia: "statement",
+      },
+    ]);
+    const second = await updateStatementsAutomatically(data);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.data).toMatchObject({ created: 0, alreadyAdded: 1 });
+    expect(db.callsTo("transactions", "insert")).toHaveLength(1);
+  });
+
+  test("automatic update saves nothing for an unlinked account and says why", async () => {
+    mocks.numbers.mockResolvedValue({});
+    const data = new FormData();
+    data.append("statements", statementPdfFile());
+
+    const result = await updateStatementsAutomatically(data);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.created).toBe(0);
+    expect(result.data.skipped[0].reason).toMatch(/not linked yet/);
+    expect(db.callsTo("transactions", "insert")).toHaveLength(0);
+
+    expect(await updateStatementsAutomatically(new FormData())).toEqual({
+      ok: false,
+      error: "Choose at least one PDF statement.",
+    });
   });
 });
