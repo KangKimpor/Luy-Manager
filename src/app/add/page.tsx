@@ -75,11 +75,16 @@ export default async function AddTransactionPage({
 
   return (
     <div className="page-enter">
-      {isScreenshotImportConfigured() && !isDemoMode() ? (
-        <div className="mb-3 flex justify-end">
-          <Link href="/add/screenshot" className={buttonVariants({ variant: "secondary", size: "sm" })}>
-            From screenshot
+      {!isDemoMode() ? (
+        <div className="mb-3 flex justify-end gap-2">
+          <Link href="/add/statement" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+            From statement
           </Link>
+          {isScreenshotImportConfigured() ? (
+            <Link href="/add/screenshot" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+              From screenshot
+            </Link>
+          ) : null}
         </div>
       ) : null}
       <AddEntry

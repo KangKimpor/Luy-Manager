@@ -32,6 +32,8 @@ describe("listAccountBankNumbers", () => {
   test("a database without migration 0021 just remembers nothing", async () => {
     respond = () => ({ error: { message: "column accounts.bank_number does not exist", code: "42703" } });
     expect(await listAccountBankNumbers()).toEqual({});
+    respond = () => ({ error: { message: "Could not find the 'bank_number' column", code: "PGRST204" } });
+    expect(await listAccountBankNumbers()).toEqual({});
   });
 
   test("demo mode remembers nothing", async () => {
@@ -55,6 +57,35 @@ describe("listImportCandidates", () => {
     expect(hasStep(call, "is", "deleted_at", null)).toBe(true);
     expect(hasStep(call, "gte", "occurred_at", from.toISOString())).toBe(true);
     expect(hasStep(call, "lte", "occurred_at", to.toISOString())).toBe(true);
+    expect(hasStep(call, "range", 0, 999)).toBe(true);
+  });
+
+  test("filters by accountIds when provided and paginates past 1000 rows", async () => {
+    let page = 0;
+    respond = () => {
+      page += 1;
+      if (page === 1) {
+        return {
+          data: Array.from({ length: 1000 }, (_, i) => ({
+            id: `t-${i}`,
+            account_id: "acct-1",
+            amount: -100,
+            occurred_at: "2026-12-17T12:00:00+00:00",
+            notes: null,
+          })),
+        };
+      }
+      return {
+        data: [{ id: "t-1000", account_id: "acct-1", amount: -200, occurred_at: "2026-12-16T12:00:00+00:00", notes: null }],
+      };
+    };
+    const result = await listImportCandidates(new Date("2026-01-01T00:00:00Z"), new Date("2026-12-25T00:00:00Z"), ["acct-1"]);
+    expect(result).toHaveLength(1001);
+    const calls = db.callsTo("transactions");
+    expect(calls).toHaveLength(2);
+    expect(hasStep(calls[0], "in", "account_id", ["acct-1"])).toBe(true);
+    expect(hasStep(calls[0], "range", 0, 999)).toBe(true);
+    expect(hasStep(calls[1], "range", 1000, 1999)).toBe(true);
   });
 
   test("demo mode has nothing to collide with", async () => {

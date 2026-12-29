@@ -1,5 +1,6 @@
 import { absolute, CURRENCY_META, minorUnitScale, money, type Money } from "@/lib/money";
 import { resolveCategory } from "./categories";
+import { stripBankReference } from "./screenshot-import";
 import { TRANSACTION_TYPES, type Category, type EntryHabitLine, type TransactionType } from "./types";
 
 export interface EntryHabit {
@@ -69,7 +70,7 @@ export function learnEntryHabits(transactions: readonly EntryHabitLine[], catego
     const group = amounts.get(key) ?? { total: 0, choices: new Map() };
     amounts.set(key, group);
     group.total++;
-    const note = transaction.notes?.trim().replace(/\s+/g, " ");
+    const note = transaction.notes ? stripBankReference(transaction.notes) : "";
     if (!note) continue;
     const relevant = byType.get(transaction.type);
     if (!relevant || relevant.list.length === 0) continue;

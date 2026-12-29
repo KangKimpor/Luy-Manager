@@ -25,6 +25,7 @@ export function isNavActive(pathname: string, href: string): boolean {
 const FORM_ROUTE_PATTERNS: readonly RegExp[] = [
   /^\/add$/,
   /^\/add\/screenshot$/,
+  /^\/add\/statement$/,
   /^\/transactions\/[^/]+\/edit$/,
   /^\/accounts\/new$/,
   /^\/accounts\/[^/]+\/edit$/,
@@ -50,7 +51,7 @@ export function isRootTabRoute(pathname: string): boolean {
 
 export function isModalRoute(pathname: string): boolean {
   const clean = normalizePathname(pathname);
-  return clean === "/add" || clean === "/add/screenshot";
+  return clean === "/add" || clean === "/add/screenshot" || clean === "/add/statement";
 }
 
 export function classifyNavigation(fromPathname: string, toPathname: string): NavTransitionType {
@@ -60,8 +61,8 @@ export function classifyNavigation(fromPathname: string, toPathname: string): Na
   const toModal = isModalRoute(to);
 
   if (!fromModal && toModal) return "nav-modal";
-  if (from === "/add" && to === "/add/screenshot") return "nav-push";
-  if (from === "/add/screenshot" && to === "/add") return "nav-pop";
+  if (from === "/add" && (to === "/add/screenshot" || to === "/add/statement")) return "nav-push";
+  if ((from === "/add/screenshot" || from === "/add/statement") && to === "/add") return "nav-pop";
   if (fromModal && !toModal) return "nav-dismiss";
 
   const fromRoot = isRootTabRoute(from);

@@ -50,6 +50,8 @@ export interface ExtractedLine {
   dateHeader?: DateHeaderKind;
   /** True when a relative header was shifted back because its clock time was in the future. */
   dateInferred?: boolean;
+  /** Optional bank reference id (e.g. ABA REF# 100FT...) from a PDF statement. */
+  reference?: string;
   /** The model's pick from the user's own category names, if any. */
   categoryGuess: string | null;
 }
@@ -71,6 +73,8 @@ export interface ImportDraft {
   categoryId: string | null;
   categorySource: CategorySource;
   duplicate: boolean;
+  /** Eligible account ids on which this line matches an existing ledger entry. */
+  duplicateAccountIds?: string[];
   /** Ticked in the review list. */
   include: boolean;
   problem: string | null;
@@ -92,14 +96,32 @@ const FUTURE_GRACE_MS = 5 * 60_000;
 /** A typed entry for the same payment is usually logged within minutes of it. */
 const DUPLICATE_WINDOW_MS = 10 * 60_000;
 
-/** Lowercase words only, without a leading "from", so a receipt matches its note. */
-export function normalizeNote(text: string): string {
+/** Remove appended bank reference tags (e.g. " · REF# 100FT...") while preserving the merchant/payer label. */
+export function stripBankReference(text: string): string {
   return text
+    .replace(/(?:^|\s)[·.]?\s*\b(?:ref|rrn)#\s*[a-z0-9-]+(?![a-z0-9-])/gi, " ")
+    .replace(/\s*[·.]+\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Lowercase words only, without a leading "from" or trailing REF# tag, so a receipt matches its note. */
+export function normalizeNote(text: string): string {
+  return stripBankReference(text)
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/^from\s+/, "")
     .replace(/\s+/g, " ");
+}
+
+/** Extract whole-token REF#/RRN# references from a ledger note, lowercased. */
+export function extractNoteReferences(text: string): string[] {
+  const refs: string[] = [];
+  for (const match of text.matchAll(/\b(?:ref|rrn)#\s*([a-z0-9-]+)(?![a-z0-9-])/gi)) {
+    refs.push(match[1].toLowerCase());
+  }
+  return refs;
 }
 
 const AMOUNT_SHAPES = new Map<number, RegExp>();
@@ -141,6 +163,7 @@ function sameDirection(entry: EntryHabitLine, type: "expense" | "income"): boole
 }
 
 interface CurrencyAccountIndex {
+  readonly accountIds: string[];
   readonly byBankNumber: Map<string, string>;
   readonly fallbackAccountId: string | null;
 }
@@ -158,6 +181,7 @@ interface PreparedImportIndex {
   readonly eligibleCategories: Record<"expense" | "income", Category[]>;
   readonly categoryByLowerName: Record<"expense" | "income", Map<string, Category>>;
   readonly ledgerByKey: Map<string, IndexedCandidate[]>;
+  readonly ledgerByAccountRef: Map<string, IndexedCandidate[]>;
 }
 
 function prepareImportIndex(ctx: ImportContext): PreparedImportIndex {
@@ -205,7 +229,11 @@ function prepareImportIndex(ctx: ImportContext): PreparedImportIndex {
       fallbackAccountId = best.accountId;
     }
 
-    accountsByCurrency.set(currency, { byBankNumber, fallbackAccountId });
+    accountsByCurrency.set(currency, {
+      accountIds: open.map((account) => account.accountId),
+      byBankNumber,
+      fallbackAccountId,
+    });
   }
 
   // Normalize each history note once instead of per screenshot line.
@@ -267,12 +295,23 @@ function prepareImportIndex(ctx: ImportContext): PreparedImportIndex {
   }
 
   const ledgerByKey = new Map<string, IndexedCandidate[]>();
+  const ledgerByAccountRef = new Map<string, IndexedCandidate[]>();
   for (const entry of ctx.ledger) {
     const key = `${entry.accountId}\0${entry.amount}`;
     const item: IndexedCandidate = { entry, ms: Date.parse(entry.occurredAt) };
     const list = ledgerByKey.get(key);
     if (list) list.push(item);
     else ledgerByKey.set(key, [item]);
+
+    if (entry.notes) {
+      for (const ref of extractNoteReferences(entry.notes)) {
+        // Pair reference with signed amount so a fee and principal sharing one REF# never collide.
+        const refKey = `${entry.accountId}\0${entry.amount}\0${ref}`;
+        const refList = ledgerByAccountRef.get(refKey);
+        if (refList) refList.push(item);
+        else ledgerByAccountRef.set(refKey, [item]);
+      }
+    }
   }
 
   return {
@@ -281,15 +320,21 @@ function prepareImportIndex(ctx: ImportContext): PreparedImportIndex {
     eligibleCategories,
     categoryByLowerName,
     ledgerByKey,
+    ledgerByAccountRef,
   };
 }
 
-function chooseAccount(line: ExtractedLine, index: PreparedImportIndex): { accountId: string | null; known: boolean } {
+function chooseAccount(
+  line: ExtractedLine,
+  index: PreparedImportIndex,
+  requireKnownAccount: boolean,
+): { accountId: string | null; known: boolean; hasEligibleAccount: boolean } {
   const bucket = index.accountsByCurrency.get(line.currency);
-  if (!bucket) return { accountId: null, known: false };
+  if (!bucket) return { accountId: null, known: false, hasEligibleAccount: false };
   const remembered = bucket.byBankNumber.get(line.accountNumber);
-  if (remembered) return { accountId: remembered, known: true };
-  return { accountId: bucket.fallbackAccountId, known: false };
+  if (remembered) return { accountId: remembered, known: true, hasEligibleAccount: true };
+  if (requireKnownAccount) return { accountId: null, known: false, hasEligibleAccount: true };
+  return { accountId: bucket.fallbackAccountId, known: false, hasEligibleAccount: true };
 }
 
 function chooseCategory(
@@ -311,14 +356,28 @@ function chooseCategory(
   return { categoryId: null, categorySource: null };
 }
 
-function isInLedger(
+function matchInLedger(
   accountId: string,
   signedMinor: number,
   occurredAt: Date,
   normalizedNote: string,
+  reference: string | undefined,
   timezone: string,
   index: PreparedImportIndex,
+  consumedIds: Set<string>,
 ): boolean {
+  const normRef = reference?.trim().toLowerCase();
+  if (normRef) {
+    const refMatches = index.ledgerByAccountRef.get(`${accountId}\0${signedMinor}\0${normRef}`);
+    if (refMatches) {
+      const hit = refMatches.find((candidate) => !consumedIds.has(candidate.entry.id));
+      if (hit) {
+        consumedIds.add(hit.entry.id);
+        return true;
+      }
+    }
+  }
+
   const candidates = index.ledgerByKey.get(`${accountId}\0${signedMinor}`);
   if (!candidates) return false;
 
@@ -326,14 +385,16 @@ function isInLedger(
   let lineDay: string | undefined;
 
   for (const candidate of candidates) {
+    if (consumedIds.has(candidate.entry.id)) continue;
     const { entry } = candidate;
     if (Math.abs(candidate.ms - occurredMs) <= DUPLICATE_WINDOW_MS) {
       // An earlier import names its payer exactly, so a different name there is
       // a different person paying the same amount. A hand-typed note proves nothing.
-      if (entry.createdVia === "screenshot" && entry.notes !== null) {
+      if ((entry.createdVia === "screenshot" || entry.createdVia === "statement") && entry.notes !== null) {
         candidate.normNote ??= normalizeNote(entry.notes);
         if (candidate.normNote !== normalizedNote) continue;
       }
+      consumedIds.add(entry.id);
       return true;
     }
     if (entry.notes === null) continue;
@@ -341,7 +402,10 @@ function isInLedger(
     if (candidate.normNote !== normalizedNote) continue;
     lineDay ??= calendarDate(occurredAt, timezone);
     candidate.day ??= calendarDate(new Date(candidate.ms), timezone);
-    if (candidate.day === lineDay) return true;
+    if (candidate.day === lineDay) {
+      consumedIds.add(entry.id);
+      return true;
+    }
   }
   return false;
 }
@@ -398,23 +462,49 @@ export function resolveRelativeDates(
   return shifted;
 }
 
-/** Review drafts for every distinct line, in the order the lines arrived. */
-export function buildImportDrafts(lines: readonly ExtractedLine[], ctx: ImportContext): ImportDraft[] {
+export interface BuildImportDraftsOptions {
+  /** Keep every row (even identical same-minute statement lines without a REF#). */
+  preserveAllLines?: boolean;
+  /** Do not fall back to another account when a bank account number is unrecognized. */
+  requireKnownAccount?: boolean;
+}
+
+/** Review drafts for every distinct line (or every row for statements), in arrival order. */
+export function buildImportDrafts(
+  lines: readonly ExtractedLine[],
+  ctx: ImportContext,
+  options: BuildImportDraftsOptions = {},
+): ImportDraft[] {
   const index = prepareImportIndex(ctx);
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
+  const consumedByAccount = new Map<string, Set<string>>();
+  const consumedSetFor = (id: string): Set<string> => {
+    let set = consumedByAccount.get(id);
+    if (!set) {
+      set = new Set();
+      consumedByAccount.set(id, set);
+    }
+    return set;
+  };
   const drafts: ImportDraft[] = [];
 
   for (const line of lines) {
     const normalizedCounterparty = normalizeNote(line.counterparty);
-    const key = [line.direction, line.accountNumber, line.currency, line.amount.trim(), line.date, line.time, normalizedCounterparty].join("|");
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const keyParts = [line.direction, line.accountNumber, line.currency, line.amount.trim(), line.date, line.time, normalizedCounterparty];
+    if (line.reference) keyParts.push(line.reference.trim());
+    const baseKey = keyParts.join("|");
+    const count = seen.get(baseKey) ?? 0;
+    if (count > 0 && !options.preserveAllLines) continue;
+    seen.set(baseKey, count + 1);
+    const key = count === 0 ? baseKey : `${baseKey}#${count}`;
 
     const type = typeOf(line);
-    const notes = line.direction === "paid" ? line.counterparty.trim() : `From ${line.counterparty.trim()}`;
-    const normalizedNote = line.direction === "paid" ? normalizedCounterparty : normalizeNote(notes);
+    const baseNotes = line.direction === "paid" ? line.counterparty.trim() : `From ${line.counterparty.trim()}`;
+    const trimmedRef = line.reference?.trim();
+    const notes = trimmedRef ? `${baseNotes} · REF# ${trimmedRef}` : baseNotes;
+    const normalizedNote = line.direction === "paid" ? normalizedCounterparty : normalizeNote(baseNotes);
     const amount = readAmount(line.amount, line.currency);
-    const { accountId, known } = chooseAccount(line, index);
+    const { accountId, known, hasEligibleAccount } = chooseAccount(line, index, Boolean(options.requireKnownAccount));
     const category = chooseCategory(line, normalizedNote, type, index);
 
     let problem: string | null = null;
@@ -429,10 +519,46 @@ export function buildImportDrafts(lines: readonly ExtractedLine[], ctx: ImportCo
       problem = "The date or time on this line could not be read.";
     }
     if (!amount) problem ??= `Could not read the amount "${line.amount}".`;
-    if (!accountId) problem ??= `Add a ${line.currency} account first.`;
+    if (!hasEligibleAccount) problem ??= `Add a ${line.currency} account first.`;
 
-    const duplicate = !problem && amount !== null && accountId !== null && occurredDate !== null &&
-      isInLedger(accountId, type === "expense" ? -amount.minor : amount.minor, occurredDate, normalizedNote, ctx.timezone, index);
+    let duplicate = false;
+    let duplicateAccountIds: string[] | undefined;
+
+    if (!problem && amount !== null && occurredDate !== null) {
+      const signedMinor = type === "expense" ? -amount.minor : amount.minor;
+      if (options.requireKnownAccount) {
+        const eligibleIds = index.accountsByCurrency.get(line.currency)?.accountIds ?? [];
+        duplicateAccountIds = [];
+        for (const candidateAccountId of eligibleIds) {
+          if (
+            matchInLedger(
+              candidateAccountId,
+              signedMinor,
+              occurredDate,
+              normalizedNote,
+              trimmedRef,
+              ctx.timezone,
+              index,
+              consumedSetFor(candidateAccountId),
+            )
+          ) {
+            duplicateAccountIds.push(candidateAccountId);
+          }
+        }
+        duplicate = accountId !== null && duplicateAccountIds.includes(accountId);
+      } else if (accountId !== null) {
+        duplicate = matchInLedger(
+          accountId,
+          signedMinor,
+          occurredDate,
+          normalizedNote,
+          trimmedRef,
+          ctx.timezone,
+          index,
+          consumedSetFor(accountId),
+        );
+      }
+    }
 
     drafts.push({
       key,
@@ -445,6 +571,7 @@ export function buildImportDrafts(lines: readonly ExtractedLine[], ctx: ImportCo
       accountKnown: known,
       ...category,
       duplicate,
+      ...(duplicateAccountIds !== undefined ? { duplicateAccountIds } : {}),
       include: !problem && !duplicate,
       problem,
     });

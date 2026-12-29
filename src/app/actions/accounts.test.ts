@@ -102,6 +102,44 @@ describe("updateAccount", () => {
   test("a malformed id gives the schema's message, not a JSON dump", async () => {
     expect(await updateAccount({ ...base, id: "nope" })).toEqual({ ok: false, error: "That is not a valid id." });
   });
+
+  test("normalizes and persists bankNumber, explains duplicates, and degrades cleanly before migration 0021", async () => {
+    respond = (call) => (call.action === "select" ? { data: { currency: "USD" } } : { data: [{ id: ID }] });
+    expect(await updateAccount({ ...base, id: ID, bankNumber: "010 203 405" })).toEqual({ ok: true, data: { id: ID } });
+    expect(db.callsTo("accounts", "update")[0].payload).toMatchObject({ bank_number: "010203405" });
+
+    expect(await updateAccount({ ...base, id: ID, bankNumber: "123" })).toEqual({
+      ok: false,
+      error: "Use 6 to 20 digits for a bank account number.",
+    });
+
+    respond = (call) =>
+      call.action === "select"
+        ? { data: { currency: "USD" } }
+        : { error: { message: 'duplicate key value violates unique constraint "accounts_user_bank_number_key"', code: "23505" } };
+    expect(await updateAccount({ ...base, id: ID, bankNumber: "010 203 405" })).toEqual({
+      ok: false,
+      error: "That bank account number is already linked to another account.",
+    });
+
+    // Pre-0021 database: create omits null bankNumber; update with null retries without bank_number on PGRST204.
+    respond = (call) => (call.action === "insert" ? { data: { id: ID } } : undefined);
+    expect(await createAccount({ ...base, bankNumber: null })).toEqual({ ok: true, data: { id: ID } });
+    expect(db.callsTo("accounts", "insert").at(-1)?.payload).not.toHaveProperty("bank_number");
+
+    respond = (call) => {
+      if (call.action === "select") return { data: { currency: "USD" } };
+      if (call.action === "update" && "bank_number" in (call.payload as Record<string, unknown>)) {
+        return { error: { message: "Could not find the 'bank_number' column", code: "PGRST204" } };
+      }
+      return { data: [{ id: ID }] };
+    };
+    expect(await updateAccount({ ...base, id: ID, bankNumber: null })).toEqual({ ok: true, data: { id: ID } });
+    expect(await updateAccount({ ...base, id: ID, bankNumber: "010 203 405" })).toEqual({
+      ok: false,
+      error: "Bank account numbers need a database update first.",
+    });
+  });
 });
 
 describe("setAccountActive", () => {

@@ -17,6 +17,10 @@ import type { ActionResult } from "./transactions";
  * all. These are the writes the presets were built for.
  */
 
+function isMissingColumnError(error: { code?: string | null } | null | undefined): boolean {
+  return error?.code === "42703" || error?.code === "PGRST204";
+}
+
 function failed(error: unknown): ActionResult<never> {
   return { ok: false, error: failureMessage(error) };
 }
@@ -36,6 +40,8 @@ export interface AccountInput {
   currency: "USD" | "KHR";
   /** As typed. Blank means zero. */
   openingBalance?: string;
+  /** Optional bank account number (6 to 20 digits, spaces allowed). */
+  bankNumber?: string | null;
   icon?: string | null;
   color?: string | null;
   includeInNetWorth?: boolean;
@@ -67,28 +73,36 @@ export async function createAccount(
     if (!context) return { ok: false, error: "Connect Supabase to create accounts." };
 
     const opening = parseOpeningBalance(parsed.data.openingBalance, parsed.data.currency);
+    const payload: Record<string, unknown> = {
+      user_id: userId,
+      name: parsed.data.name,
+      institution: parsed.data.institution ?? null,
+      type: parsed.data.type,
+      currency: parsed.data.currency,
+      opening_balance: opening.minor,
+      icon: parsed.data.icon ?? null,
+      color: parsed.data.color ?? null,
+      include_in_net_worth: parsed.data.includeInNetWorth ?? true,
+      sort_order: parsed.data.sortOrder ?? 0,
+    };
+    if (parsed.data.bankNumber != null) {
+      payload.bank_number = parsed.data.bankNumber;
+    }
 
     const { data, error } = await context.supabase
       .from("accounts")
-      .insert({
-        user_id: userId,
-        name: parsed.data.name,
-        institution: parsed.data.institution ?? null,
-        type: parsed.data.type,
-        currency: parsed.data.currency,
-        opening_balance: opening.minor,
-        icon: parsed.data.icon ?? null,
-        color: parsed.data.color ?? null,
-        include_in_net_worth: parsed.data.includeInNetWorth ?? true,
-        sort_order: parsed.data.sortOrder ?? 0,
-      })
+      .insert(payload)
       .select("id")
       .single();
 
     if (error) {
-      // The unique index is on (user_id, lower(name)) where not deleted, so this is
-      // the common collision and deserves a better message than the raw one.
+      if (isMissingColumnError(error)) {
+        return { ok: false, error: "Bank account numbers need a database update first." };
+      }
       if (error.code === "23505" || /duplicate key/i.test(error.message)) {
+        if (/bank_number/i.test(error.message)) {
+          return { ok: false, error: "That bank account number is already linked to another account." };
+        }
         return { ok: false, error: `You already have an account called "${parsed.data.name}".` };
       }
       return { ok: false, error: error.message };
@@ -149,28 +163,57 @@ export async function updateAccount(
     }
 
     const opening = parseOpeningBalance(parsed.data.openingBalance, storedCurrency);
+    const updatePayload: Record<string, unknown> = {
+      name: parsed.data.name,
+      institution: parsed.data.institution ?? null,
+      type: parsed.data.type,
+      opening_balance: opening.minor,
+      icon: parsed.data.icon ?? null,
+      color: parsed.data.color ?? null,
+      include_in_net_worth: parsed.data.includeInNetWorth ?? true,
+      sort_order: parsed.data.sortOrder ?? 0,
+    };
+    if (parsed.data.bankNumber !== undefined) {
+      updatePayload.bank_number = parsed.data.bankNumber;
+    }
 
     // RLS turns another user's id into an update of zero rows, not an error, so
     // without the read-back a stale or forged id reported "saved" and changed
     // nothing. Every account write below filters by owner and checks the same way.
-    const { data: changed, error } = await context.supabase
+    let { data: changed, error } = await context.supabase
       .from("accounts")
-      .update({
-        name: parsed.data.name,
-        institution: parsed.data.institution ?? null,
-        type: parsed.data.type,
-        opening_balance: opening.minor,
-        icon: parsed.data.icon ?? null,
-        color: parsed.data.color ?? null,
-        include_in_net_worth: parsed.data.includeInNetWorth ?? true,
-        sort_order: parsed.data.sortOrder ?? 0,
-      })
+      .update(updatePayload)
       .eq("id", id)
       .eq("user_id", context.userId)
       .is("deleted_at", null)
       .select("id");
 
-    if (error) return { ok: false, error: error.message };
+    // On a database before migration 0021, an empty bank number from the edit
+    // form should not block editing the rest of the account.
+    if (isMissingColumnError(error) && parsed.data.bankNumber === null) {
+      const { bank_number: _omitted, ...withoutBankNumber } = updatePayload;
+      void _omitted;
+      ({ data: changed, error } = await context.supabase
+        .from("accounts")
+        .update(withoutBankNumber)
+        .eq("id", id)
+        .eq("user_id", context.userId)
+        .is("deleted_at", null)
+        .select("id"));
+    }
+
+    if (error) {
+      if (isMissingColumnError(error)) {
+        return { ok: false, error: "Bank account numbers need a database update first." };
+      }
+      if (error.code === "23505" || /duplicate key/i.test(error.message)) {
+        if (/bank_number/i.test(error.message)) {
+          return { ok: false, error: "That bank account number is already linked to another account." };
+        }
+        return { ok: false, error: `You already have an account called "${parsed.data.name}".` };
+      }
+      return { ok: false, error: error.message };
+    }
     if (!changed?.length) return { ok: false, error: "That account no longer exists." };
 
     revalidateAccounts();

@@ -115,6 +115,23 @@ export const accountInputSchema = z.object({
   currency: currencySchema,
   /** Blank is treated as zero rather than rejected: most accounts start empty. */
   openingBalance: z.string().trim().max(24).optional(),
+  /** Optional bank account number, stored digits-only to match screenshots and statements. */
+  bankNumber: z
+    .string()
+    .trim()
+    .max(30, "That account number is too long.")
+    .nullable()
+    .optional()
+    .transform((value) => {
+      if (value === undefined) return undefined;
+      if (value === null) return null;
+      const digits = value.replace(/[\s-]+/g, "");
+      return digits === "" ? null : digits;
+    })
+    .refine(
+      (value) => value === undefined || value === null || /^\d{6,20}$/.test(value),
+      "Use 6 to 20 digits for a bank account number.",
+    ),
   icon: optionalTextSchema,
   color: optionalTextSchema,
   includeInNetWorth: z.boolean().optional(),
@@ -194,5 +211,6 @@ export const extractedLineSchema = z.object({
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   dateHeader: z.enum(["today", "yesterday", "explicit"]).optional(),
   dateInferred: z.boolean().optional(),
+  reference: z.string().trim().min(1).max(60).optional(),
   categoryGuess: z.string().trim().max(60).nullable(),
 });

@@ -82,3 +82,15 @@ test("a pinned 6,000 riel coffee keys and keypads like a learned habit", () => {
   expect(amountToRawString(coffee.amount)).toBe("6000");
   expect(resolveEntryHabit(mergeEntryHabits([coffee], []), "expense:KHR:600000")).toEqual(coffee);
 });
+
+test("strips appended REF# tags so statement-imported repeats still learn an entry habit", () => {
+  const rows = [
+    { type: "expense" as const, amount: -600_000, currency: "KHR" as const, categoryId: "cat-drinks", notes: "COFFEE HOUSE · REF# 100FT001", accountId: "acc-aba-khr", transferGroupId: null },
+    { type: "expense" as const, amount: -600_000, currency: "KHR" as const, categoryId: "cat-drinks", notes: "COFFEE HOUSE · REF# 100FT002", accountId: "acc-aba-khr", transferGroupId: null },
+    { type: "expense" as const, amount: -600_000, currency: "KHR" as const, categoryId: "cat-drinks", notes: "COFFEE HOUSE · REF# 100FT003", accountId: "acc-aba-khr", transferGroupId: null },
+  ];
+  const learned = learnEntryHabits(rows, DEMO_CATEGORIES);
+  expect(learned).toEqual([
+    { amount: money(600_000, "KHR"), type: "expense", categoryId: "cat-drinks", note: "COFFEE HOUSE" },
+  ]);
+});

@@ -34,6 +34,7 @@ const SUB_TITLES: ReadonlyArray<[RegExp, string]> = [
   [/^\/budgets\/new$/, "New budget"],
   [/^\/add$/, "Add transaction"],
   [/^\/add\/screenshot$/, "From screenshot"],
+  [/^\/add\/statement$/, "From statement"],
   [/^\/transactions\/[^/]+\/edit$/, "Edit transaction"],
   [/^\/settings$/, "Settings"],
 ];

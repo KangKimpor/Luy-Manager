@@ -113,6 +113,31 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   investment: "Investment",
 };
 
+/**
+ * Strip formatting from a typed or printed bank account number.
+ *
+ * Matches migration 0021's `accounts_bank_number_digits` constraint: 6 to 20
+ * digits, stored without spaces so "020 137 520" and "020137520" are one number.
+ */
+export function normalizeBankNumber(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/[\s-]+/g, "");
+  if (digits === "") return null;
+  return /^\d{6,20}$/.test(digits) ? digits : null;
+}
+
+/** Format a stored digits-only bank number for display (e.g. "020 137 520"). */
+export function formatBankNumber(digits: string): string {
+  const clean = digits.replace(/\D/g, "");
+  if (clean.length === 9) {
+    return `${clean.slice(0, 3)} ${clean.slice(3, 6)} ${clean.slice(6)}`;
+  }
+  if (clean.length > 6) {
+    return clean.replace(/(\d{3})(?=\d)/g, "$1 ").trim();
+  }
+  return clean;
+}
+
 /** Account types that represent immediately spendable money. */
 const LIQUID_TYPES: readonly AccountType[] = ["bank", "ewallet", "cash"];
 

@@ -20,6 +20,9 @@ const nextConfig: NextConfig = {
   // Telegram bot) can lag, by at most this long.
   experimental: {
     staleTimes: { dynamic: 30, static: 30 },
+    // PDF bank statements can exceed Next.js's 1 MB default action body limit;
+    // keep under Vercel's ~4.5 MB serverless body cap.
+    serverActions: { bodySizeLimit: "4.5mb" },
   },
   headers() {
     return [

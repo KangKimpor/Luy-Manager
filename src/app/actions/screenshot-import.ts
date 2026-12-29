@@ -18,9 +18,11 @@ import {
   type ImportContext,
   type ImportDraft,
 } from "@/lib/domain/screenshot-import";
+import { PDF_MAX_BYTES } from "@/lib/domain/pdf-text";
+import { parseAbaStatementPdf, type ParsedStatement } from "@/lib/domain/statement-parser";
 import { buildTransaction } from "@/lib/domain/transactions";
 import type { Category } from "@/lib/domain/types";
-import type { ExchangeRate } from "@/lib/money";
+import type { ExchangeRate, Money } from "@/lib/money";
 import { loadUsdKhrRate } from "@/lib/rates/repository";
 import { queueTelegramReportRefresh } from "@/lib/telegram/report-refresh";
 import { extractedLineSchema, failureMessage, firstIssue, uuidSchema } from "@/lib/validation";
@@ -39,9 +41,35 @@ import type { ActionResult } from "./transactions";
 /** ABA prints Cambodian local time, whatever the user's own setting. */
 const BANK_TIMEZONE = "Asia/Phnom_Penh";
 const MAX_LINES = 200;
+const MAX_STATEMENT_LINES = 500;
 /** How far back a screenshot's dates are checked against the ledger. */
 const MAX_LOOKBACK_DAYS = 120;
+/** Bank statements often cover an earlier month or quarter. */
+const MAX_STATEMENT_LOOKBACK_DAYS = 400;
 const DAY_MS = 86_400_000;
+
+export interface StatementSummary {
+  bank: ParsedStatement["bank"];
+  accountHolder: string | null;
+  accountType: string | null;
+  accountNumber: string;
+  currency: ParsedStatement["currency"];
+  periodFrom: string | null;
+  periodTo: string | null;
+  openingBalance: Money | null;
+  totalMoneyIn: Money | null;
+  totalMoneyOut: Money | null;
+  endingBalance: Money | null;
+  parsedMoneyIn: Money;
+  parsedMoneyOut: Money;
+  reconciled: boolean;
+  reconciliationNote: string | null;
+  transactionCount: number;
+  /** Matched active account id if this bank account number is already remembered. */
+  rememberedAccountId: string | null;
+  /** Why this bank number cannot be newly bound on save, if already owned elsewhere. */
+  numberConflict: "closed" | "other_currency" | null;
+}
 
 function failed(error: unknown): ActionResult<never> {
   return { ok: false, error: failureMessage(error) };
@@ -147,8 +175,8 @@ export async function extractAndPrepareScreenshot(form: FormData): Promise<Actio
  * for timezone edges. A misread date (month 13, a year long gone) gets its own
  * problem on its row; it must not throw here or stretch the query over years.
  */
-function ledgerWindow(dates: readonly string[], now: Date): { from: Date; to: Date } | null {
-  const earliest = now.getTime() - MAX_LOOKBACK_DAYS * DAY_MS;
+function ledgerWindow(dates: readonly string[], now: Date, lookbackDays = MAX_LOOKBACK_DAYS): { from: Date; to: Date } | null {
+  const earliest = now.getTime() - lookbackDays * DAY_MS;
   const times = dates
     .map((date) => ({ date, time: Date.parse(`${date}T00:00:00Z`) }))
     .filter(({ date, time }) => Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date)
@@ -156,6 +184,117 @@ function ledgerWindow(dates: readonly string[], now: Date): { from: Date; to: Da
     .filter((time) => time >= earliest && time <= now.getTime() + DAY_MS);
   if (times.length === 0) return null;
   return { from: new Date(Math.min(...times) - 2 * DAY_MS), to: new Date(Math.max(...times) + 2 * DAY_MS) };
+}
+
+/**
+ * Parse an ABA Bank PDF account statement and match it against accounts,
+ * history, categories, and existing ledger entries. Writes nothing.
+ */
+export async function extractAndPrepareStatement(
+  form: FormData,
+): Promise<ActionResult<{ statement: StatementSummary; drafts: ImportDraft[] }>> {
+  try {
+    await requireUserId();
+
+    const file = form.get("statement");
+    if (!(file instanceof File)) {
+      return { ok: false, error: "Choose a PDF statement file." };
+    }
+    const looksLikePdf =
+      file.type === "application/pdf" ||
+      file.name.toLowerCase().endsWith(".pdf");
+    if (!looksLikePdf) {
+      return { ok: false, error: "Choose a PDF statement file." };
+    }
+    if (file.size === 0) {
+      return { ok: false, error: "That PDF file is empty." };
+    }
+    if (file.size > PDF_MAX_BYTES) {
+      return { ok: false, error: "That PDF is too large. Try a statement under 4 MB." };
+    }
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const parsed = parseAbaStatementPdf(bytes);
+    if (parsed.lines.length > MAX_STATEMENT_LINES) {
+      return { ok: false, error: `This statement has ${parsed.lines.length} rows, above the ${MAX_STATEMENT_LINES}-entry limit.` };
+    }
+
+    const now = new Date();
+    const range = ledgerWindow(
+      parsed.lines.map((line) => line.date),
+      now,
+      MAX_STATEMENT_LOOKBACK_DAYS,
+    );
+
+    const [accounts, bankNumbers, mainAccountIds, history, categories] = await Promise.all([
+      listActiveAccountBalances(),
+      listAccountBankNumbers(),
+      listMainAccountIds(),
+      listEntryHabitLines(200),
+      listCategories(),
+    ]);
+
+    const activeHolder = accounts.find(
+      (account) => account.isActive && bankNumbers[account.accountId] === parsed.accountNumber,
+    );
+    const rememberedAccountId =
+      activeHolder && activeHolder.currency === parsed.currency ? activeHolder.accountId : null;
+    const numberConflict: StatementSummary["numberConflict"] = rememberedAccountId
+      ? null
+      : activeHolder
+        ? "other_currency"
+        : Object.values(bankNumbers).includes(parsed.accountNumber)
+          ? "closed"
+          : null;
+
+    const candidateAccountIds = accounts
+      .filter((account) => account.isActive && account.currency === parsed.currency)
+      .map((account) => account.accountId);
+    const ledger =
+      range && candidateAccountIds.length > 0
+        ? await listImportCandidates(range.from, range.to, candidateAccountIds)
+        : [];
+
+    const drafts = buildImportDrafts(
+      parsed.lines,
+      {
+        accounts,
+        bankNumbers,
+        mainAccountIds,
+        history,
+        categories,
+        ledger,
+        timezone: BANK_TIMEZONE,
+        now,
+      },
+      { preserveAllLines: true, requireKnownAccount: true },
+    );
+
+    const statement: StatementSummary = {
+      bank: parsed.bank,
+      accountHolder: parsed.accountHolder,
+      accountType: parsed.accountType,
+      accountNumber: parsed.accountNumber,
+      currency: parsed.currency,
+      periodFrom: parsed.periodFrom,
+      periodTo: parsed.periodTo,
+      openingBalance: parsed.openingBalance,
+      totalMoneyIn: parsed.totalMoneyIn,
+      totalMoneyOut: parsed.totalMoneyOut,
+      endingBalance: parsed.endingBalance,
+      parsedMoneyIn: parsed.parsedMoneyIn,
+      parsedMoneyOut: parsed.parsedMoneyOut,
+      reconciled: parsed.reconciled,
+      reconciliationNote: parsed.reconciliationNote,
+      transactionCount: parsed.lines.length,
+      rememberedAccountId,
+      numberConflict,
+    };
+
+    return { ok: true, data: { statement, drafts } };
+  } catch (error) {
+    return failed(error);
+  }
 }
 
 const linesSchema = z.array(extractedLineSchema).max(MAX_LINES, "That is more lines than one import takes.");
@@ -196,7 +335,9 @@ const entriesSchema = z
     categoryId: uuidSchema.nullable(),
     line: extractedLineSchema,
   }))
-  .max(MAX_LINES, "That is more lines than one import takes.");
+  .max(MAX_STATEMENT_LINES, "That is more lines than one import takes.");
+
+const importSourceSchema = z.enum(["screenshot", "statement"]);
 
 export interface ImportEntry {
   key: string;
@@ -205,20 +346,28 @@ export interface ImportEntry {
   line: ExtractedLine;
 }
 
+export interface SaveImportOptions {
+  source?: "screenshot" | "statement";
+}
+
 /**
  * Save the ticked entries.
  *
  * Each row is rebuilt from its line on the server, the same way the review list
- * was, so a client cannot send an amount the screenshot never showed. Currency
+ * was, so a client cannot send an amount the source never showed. Currency
  * comes from the account row, and a line in another currency is refused rather
  * than converted: a riel payment does not belong in a dollar account.
  */
-export async function saveImport(entries: ImportEntry[]): Promise<ActionResult<{ created: number }>> {
+export async function saveImport(
+  entries: ImportEntry[],
+  options?: SaveImportOptions,
+): Promise<ActionResult<{ created: number }>> {
   try {
     const userId = await requireUserId();
     const parsed = entriesSchema.safeParse(entries);
     if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
     if (parsed.data.length === 0) return { ok: false, error: "Tick at least one entry to add." };
+    const source = importSourceSchema.parse(options?.source ?? "screenshot");
 
     const context = await dataContext();
     if (!context) return { ok: false, error: "Connect Supabase to save entries." };
@@ -276,7 +425,7 @@ export async function saveImport(entries: ImportEntry[]): Promise<ActionResult<{
             categoryId,
             occurredAt,
             notes: draft.notes,
-            createdVia: "screenshot",
+            createdVia: source,
           },
           baseCurrency,
           await rateOn(date, occurredAt),
@@ -326,20 +475,37 @@ async function rememberEach(
 ): Promise<void> {
   const known = await listAccountBankNumbers();
   const taken = new Set(Object.values(known));
+
+  // Only bind a bank account number when every saved entry for that number
+  // agrees on one account, so a single-row override cannot bind the wrong account.
+  const accountsByNumber = new Map<string, Set<string>>();
   for (const entry of entries) {
     const digits = entry.line.accountNumber;
-    if (known[entry.accountId] || taken.has(digits)) continue;
-    known[entry.accountId] = digits;
+    let ids = accountsByNumber.get(digits);
+    if (!ids) {
+      ids = new Set();
+      accountsByNumber.set(digits, ids);
+    }
+    ids.add(entry.accountId);
+  }
+
+  for (const [digits, accountIds] of accountsByNumber) {
+    if (accountIds.size !== 1) continue;
+    const [accountId] = accountIds;
+    if (known[accountId] || taken.has(digits)) continue;
+    known[accountId] = digits;
     taken.add(digits);
 
     const { error } = await supabase
       .from("accounts")
       .update({ bank_number: digits })
-      .eq("id", entry.accountId)
+      .eq("id", accountId)
       .eq("user_id", userId)
       .is("deleted_at", null)
       .is("bank_number", null);
-    if (error && error.code !== "42703") console.error("screenshot import: could not remember account number", error.message);
+    if (error && error.code !== "42703" && error.code !== "PGRST204") {
+      console.error("screenshot import: could not remember account number", error.message);
+    }
   }
 }
 

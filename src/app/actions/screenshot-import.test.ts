@@ -25,7 +25,13 @@ vi.mock("@/lib/rates/repository", () => ({ loadUsdKhrRate: mocks.rate }));
 vi.mock("@/lib/telegram/report-refresh", () => ({ queueTelegramReportRefresh: mocks.telegram }));
 
 import { ScreenshotReadError } from "@/lib/ai/screenshot-reader";
-import { extractAndPrepareScreenshot, extractScreenshot, prepareImport, saveImport } from "./screenshot-import";
+import {
+  extractAndPrepareScreenshot,
+  extractAndPrepareStatement,
+  extractScreenshot,
+  prepareImport,
+  saveImport,
+} from "./screenshot-import";
 
 const USD = "11111111-2222-4333-8444-555555555555";
 const KHR = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -239,5 +245,179 @@ describe("saveImport", () => {
 
   test("nothing to save is an error, not an empty success", async () => {
     expect(await saveImport([])).toEqual({ ok: false, error: "Tick at least one entry to add." });
+  });
+
+  test("records created_via as statement, persists REF# in notes, and ignores PGRST204 when remembering", async () => {
+    respond = (call) => (call.table === "accounts" ? { error: { message: "schema cache", code: "PGRST204" } } : undefined);
+    const stmtLine: ExtractedLine = {
+      direction: "paid",
+      counterparty: "NOODLE HOUSE",
+      amount: "12.50",
+      currency: "USD",
+      accountNumber: "010203405",
+      date: "2026-12-17",
+      time: "19:43",
+      categoryGuess: null,
+      reference: "100FT00000000101",
+    };
+    expect(await saveImport([{ key: "s1", accountId: USD, categoryId: FOOD, line: stmtLine }], { source: "statement" }))
+      .toEqual({ ok: true, data: { created: 1 } });
+    const [insert] = db.callsTo("transactions", "insert");
+    expect(insert.payload).toMatchObject([
+      {
+        created_via: "statement",
+        account_id: USD,
+        amount: -1250,
+        notes: "NOODLE HOUSE · REF# 100FT00000000101",
+      },
+    ]);
+    const [update] = db.callsTo("accounts", "update");
+    expect(update.payload).toEqual({ bank_number: "010203405" });
+  });
+
+  test("does not bind a bank number when entries for that number disagree on which account to use", async () => {
+    const USD2 = "22222222-2222-4333-8444-555555555555";
+    mocks.accounts.mockResolvedValue([account(USD, "USD", "ABA USD"), account(USD2, "USD", "ABA Savings")]);
+    const a: ExtractedLine = { ...line, accountNumber: "010203405" };
+    const b: ExtractedLine = { ...line, accountNumber: "010203405", time: "19:50" };
+    expect(
+      await saveImport([
+        { key: "k1", accountId: USD, categoryId: FOOD, line: a },
+        { key: "k2", accountId: USD2, categoryId: FOOD, line: b },
+      ]),
+    ).toEqual({ ok: true, data: { created: 2 } });
+    expect(db.callsTo("accounts", "update")).toHaveLength(0);
+  });
+});
+
+describe("extractAndPrepareStatement", () => {
+  function statementPdfFile(): File {
+    const content = [
+      "1 0 0 -1 0 842 cm",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 327 -50 Td (ACCOUNT STATEMENT) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 320 -191 Td (Account No.) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 500 -191 Td (010203405) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 320 -209 Td (Account Currency) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 526 -209 Td (USD) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 320 -227 Td (Bank SWIFT Code) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 498 -227 Td (ABAAKHPP) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 320 -285 Td (Opening Balance) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 496 -285 Td (100.00 USD) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 320 -300 Td (Total Money In) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 486 -300 Td (+ 0.00 USD) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 320 -315 Td (Total Money Out) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 491 -315 Td (- 28.60 USD) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 320 -330 Td (Ending Balance) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 496 -330 Td (71.40 USD) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 50 -408 Td (Date) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 120 -408 Td (Transaction Details) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 332 -408 Td (Money In) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 400 -408 Td (Money Out) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 512 -408 Td (Balance) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 50 -438 Td (Dec 17, 2026) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 120 -438 Td (PURCHASE AT NOODLE HOUSE ON Dec 17, 2026 07:43 PM REF# 100FT00001) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 336 -438 Td (0.00 USD) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 411 -438 Td (28.60 USD) Tj ET",
+      "BT /F1 9 Tf 1 0 0 -1 0 0 Tm 502 -438 Td (71.40 USD) Tj ET",
+    ].join("\n");
+    const pdf = [
+      "%PDF-1.4",
+      "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj",
+      "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj",
+      "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>\nendobj",
+      `4 0 obj\n<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj`,
+      "%%EOF",
+    ].join("\n");
+    return new File([pdf], "statement.pdf", { type: "application/pdf" });
+  }
+
+  test("parses a PDF statement without requiring Groq, remembers matched numbers, and detects saved rows on re-import via REF#", async () => {
+    mocks.configured.mockReturnValue(false);
+    mocks.numbers.mockResolvedValue({ [USD]: "010203405" });
+    const data = new FormData();
+    data.set("statement", statementPdfFile());
+
+    const first = await extractAndPrepareStatement(data);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.data.statement).toMatchObject({
+      bank: "ABA Bank",
+      accountNumber: "010203405",
+      currency: "USD",
+      reconciled: true,
+      rememberedAccountId: USD,
+      numberConflict: null,
+      transactionCount: 1,
+    });
+    expect(first.data.drafts[0]).toMatchObject({
+      accountId: USD,
+      accountKnown: true,
+      notes: "NOODLE HOUSE · REF# 100FT00001",
+      amount: { minor: 2860, currency: "USD" },
+      duplicate: false,
+      include: true,
+    });
+
+    // Simulate saving that draft and re-importing the same PDF: REF# catches the duplicate.
+    await saveImport(
+      [{ key: first.data.drafts[0].key, accountId: USD, categoryId: FOOD, line: first.data.drafts[0].line }],
+      { source: "statement" },
+    );
+    const savedRow = (db.callsTo("transactions", "insert")[0].payload as Array<Record<string, unknown>>)[0];
+    mocks.candidates.mockResolvedValue([
+      {
+        id: "saved-1",
+        accountId: savedRow.account_id,
+        amount: savedRow.amount,
+        occurredAt: "2026-12-18T00:00:00.000Z", // shifted timestamp; REF# must still match
+        notes: savedRow.notes,
+        createdVia: savedRow.created_via,
+      },
+    ]);
+
+    const second = await extractAndPrepareStatement(data);
+    expect(second.ok && second.data.drafts[0]).toMatchObject({
+      duplicate: true,
+      include: false,
+    });
+  });
+
+  test("leaves accountId null when bank number is unrecognized, computes duplicateAccountIds, and flags other-currency conflicts", async () => {
+    mocks.numbers.mockResolvedValue({ [KHR]: "010203405" });
+    mocks.candidates.mockResolvedValue([
+      {
+        id: "dup-on-usd",
+        accountId: USD,
+        amount: -2860,
+        occurredAt: "2026-12-17T12:43:00.000Z",
+        notes: "NOODLE HOUSE · REF# 100FT00001",
+        createdVia: "statement",
+      },
+    ]);
+    const data = new FormData();
+    data.set("statement", statementPdfFile());
+    const result = await extractAndPrepareStatement(data);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.statement.rememberedAccountId).toBeNull();
+    expect(result.data.statement.numberConflict).toBe("other_currency");
+    expect(result.data.drafts[0]).toMatchObject({
+      accountId: null,
+      accountKnown: false,
+      duplicate: false,
+      duplicateAccountIds: [USD],
+      problem: null,
+    });
+  });
+
+  test("rejects non-PDF files and signed-out callers", async () => {
+    const wrong = new FormData();
+    wrong.set("statement", new File(["hello"], "note.txt", { type: "text/plain" }));
+    expect(await extractAndPrepareStatement(wrong)).toEqual({ ok: false, error: "Choose a PDF statement file." });
+
+    mocks.auth.mockRejectedValue(new Error("Sign in to continue."));
+    const valid = new FormData();
+    valid.set("statement", statementPdfFile());
+    expect(await extractAndPrepareStatement(valid)).toEqual({ ok: false, error: "Sign in to continue." });
   });
 });

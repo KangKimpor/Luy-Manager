@@ -92,6 +92,8 @@ export const ACCOUNT_COLUMNS =
   "id, user_id, name, institution, type, currency, opening_balance, icon, color, " +
   "is_active, include_in_net_worth, sort_order";
 
+export const ACCOUNT_COLUMNS_WITH_BANK_NUMBER = `${ACCOUNT_COLUMNS}, bank_number`;
+
 export const TRANSACTION_COLUMNS =
   "id, user_id, account_id, category_id, merchant_id, type, amount, currency, " +
   "exchange_rate, base_amount, base_currency, occurred_at, notes, location, " +

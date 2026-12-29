@@ -14,6 +14,7 @@ import { DEMO_ACCOUNTS, DEMO_MAIN_ACCOUNT_IDS } from "@/lib/demo-data";
 import {
   ACCOUNT_BALANCE_COLUMNS,
   ACCOUNT_COLUMNS,
+  ACCOUNT_COLUMNS_WITH_BANK_NUMBER,
   asRow,
   asRows,
   DataError,
@@ -49,8 +50,10 @@ export const listActiveAccountBalances = cache(async (): Promise<AccountBalance[
   return (await listAccountBalances()).filter((account) => account.isActive);
 });
 
-/** Postgres "undefined_column": migration 0020 has not reached this database yet. */
-const UNDEFINED_COLUMN = "42703";
+/** Postgres 42703 or PostgREST PGRST204: optional column migration has not reached this database yet. */
+function isMissingColumnError(error: { code?: string | null } | null | undefined): boolean {
+  return error?.code === "42703" || error?.code === "PGRST204";
+}
 
 /**
  * The accounts this person marked as main, which lead the entry screens.
@@ -71,7 +74,7 @@ export const listMainAccountIds = cache(async (): Promise<string[]> => {
     .is("deleted_at", null);
 
   if (error) {
-    if (error.code === UNDEFINED_COLUMN) return [];
+    if (isMissingColumnError(error)) return [];
     throw new DataError("load your main accounts", error);
   }
 
@@ -83,12 +86,21 @@ export const getAccount = cache(async (id: string): Promise<Account | null> => {
   const context = await dataContext();
   if (!context) return null;
 
-  const { data, error } = await context.supabase
+  let { data, error } = await context.supabase
     .from("accounts")
-    .select(ACCOUNT_COLUMNS)
+    .select(ACCOUNT_COLUMNS_WITH_BANK_NUMBER)
     .eq("id", id)
     .is("deleted_at", null)
     .maybeSingle();
+
+  if (isMissingColumnError(error)) {
+    ({ data, error } = await context.supabase
+      .from("accounts")
+      .select(ACCOUNT_COLUMNS)
+      .eq("id", id)
+      .is("deleted_at", null)
+      .maybeSingle());
+  }
 
   if (error) throw new DataError("load that account", error);
   const row = asRow(data);
@@ -121,7 +133,7 @@ export const listAccountBankNumbers = cache(async (): Promise<Record<string, str
     .not("bank_number", "is", null);
 
   if (error) {
-    if (error.code === UNDEFINED_COLUMN) return {};
+    if (isMissingColumnError(error)) return {};
     throw new DataError("load your bank account numbers", error);
   }
 

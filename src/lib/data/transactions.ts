@@ -314,28 +314,51 @@ export async function listDeletedTransactions(limit = 50, filter: TransactionFil
   return mapRows(asRows(data), toTransaction, "transactions");
 }
 
+const IMPORT_CANDIDATES_PAGE_SIZE = 1000;
+const IMPORT_CANDIDATES_MAX_PAGES = 5;
+
 /**
- * Live entries in a window, for spotting a screenshot line already in the ledger.
+ * Live entries in a window, for spotting an imported line already in the ledger.
  *
- * Filtered by owner explicitly as well as by RLS, and limited to what the
- * duplicate check compares: account, signed amount, time and note.
+ * Filtered by owner explicitly as well as by RLS, ordered deterministically,
+ * and paginated so a multi-month bank statement does not silently miss
+ * duplicates past PostgREST's 1000-row cap.
  */
-export async function listImportCandidates(from: Date, to: Date): Promise<ImportCandidate[]> {
+export async function listImportCandidates(
+  from: Date,
+  to: Date,
+  accountIds?: readonly string[],
+): Promise<ImportCandidate[]> {
   const context = await dataContext();
   if (!context) return [];
 
-  const { data, error } = await context.supabase
-    .from("transactions")
-    .select("id, account_id, amount, occurred_at, notes, created_via")
-    .eq("user_id", context.userId)
-    .is("deleted_at", null)
-    .gte("occurred_at", from.toISOString())
-    .lte("occurred_at", to.toISOString())
-    .limit(1000);
+  const rows: Row[] = [];
+  for (let page = 0; page < IMPORT_CANDIDATES_MAX_PAGES; page += 1) {
+    const offset = page * IMPORT_CANDIDATES_PAGE_SIZE;
+    let query = context.supabase
+      .from("transactions")
+      .select("id, account_id, amount, occurred_at, notes, created_via")
+      .eq("user_id", context.userId)
+      .is("deleted_at", null)
+      .gte("occurred_at", from.toISOString())
+      .lte("occurred_at", to.toISOString());
 
-  if (error) throw new DataError("check for entries you already added", error);
+    if (accountIds && accountIds.length > 0) {
+      query = query.in("account_id", [...accountIds]);
+    }
 
-  return asRows(data).flatMap((row) =>
+    const { data, error } = await query
+      .order("occurred_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + IMPORT_CANDIDATES_PAGE_SIZE - 1);
+
+    if (error) throw new DataError("check for entries you already added", error);
+    const batch = asRows(data);
+    rows.push(...batch);
+    if (batch.length < IMPORT_CANDIDATES_PAGE_SIZE) break;
+  }
+
+  return rows.flatMap((row) =>
     typeof row.id === "string" && typeof row.account_id === "string" && typeof row.occurred_at === "string"
       ? [{
           id: row.id,

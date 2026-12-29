@@ -19,11 +19,12 @@ import { MoneyAmount } from "@/components/money-amount";
 import { buttonVariants } from "@/components/ui/button";
 import { activityHref } from "@/lib/activity-url";
 import { isDemoMode } from "@/lib/auth";
-import { listAccountBalances } from "@/lib/data/accounts";
+import { listAccountBalances, listAccountBankNumbers } from "@/lib/data/accounts";
 import { readDisplayCurrency } from "@/lib/display-currency";
 import {
   ACCOUNT_TYPE_LABELS,
   balanceOf,
+  formatBankNumber,
   summarizeCurrencyPockets,
   summarizeNetWorth,
 } from "@/lib/domain/accounts";
@@ -42,10 +43,11 @@ const GROUP_ICONS: Record<AccountType, AppIconType> = {
 };
 
 export default async function AccountsPage() {
-  const [displayCurrency, { rate }, accounts] = await Promise.all([
+  const [displayCurrency, { rate }, accounts, bankNumbers] = await Promise.all([
     readDisplayCurrency(),
     loadUsdKhrRate(),
     listAccountBalances(),
+    listAccountBankNumbers(),
   ]);
 
   const editable = !isDemoMode();
@@ -162,6 +164,9 @@ export default async function AccountsPage() {
                                 {account.institution && account.institution !== account.name
                                   ? account.institution
                                   : ACCOUNT_TYPE_LABELS[account.type]}
+                                {bankNumbers[account.accountId]
+                                  ? ` · ${formatBankNumber(bankNumbers[account.accountId])}`
+                                  : null}
                                 {!account.isActive ? " · closed" : null}
                                 {account.isActive && !account.includeInNetWorth
                                   ? " · not counted"

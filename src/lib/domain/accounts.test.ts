@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { exchangeRate, formatMoney } from "@/lib/money";
 
-import { ACCOUNT_PRESETS, ACCOUNT_TYPE_LABELS, summarizeCurrencyPockets, summarizeNetWorth } from "./accounts";
+import {
+  ACCOUNT_PRESETS,
+  ACCOUNT_TYPE_LABELS,
+  formatBankNumber,
+  normalizeBankNumber,
+  summarizeCurrencyPockets,
+  summarizeNetWorth,
+} from "./accounts";
 import { ACCOUNT_TYPES, type AccountBalance, type AccountType } from "./types";
 
 const rate = exchangeRate(4100, "USD", "KHR", new Date("2026-01-01"));
@@ -189,5 +196,22 @@ describe("summarizeCurrencyPockets", () => {
     expect(negative.usd.subtotal.minor).toBe(-20_000);
     expect(negative.usd.share).toBe(0);
     expect(negative.khr.share).toBe(0);
+  });
+});
+
+describe("bank account numbers", () => {
+  it("normalizes spaced or hyphenated numbers to 6 to 20 digits", () => {
+    expect(normalizeBankNumber("010 203 405")).toBe("010203405");
+    expect(normalizeBankNumber("010-203-406")).toBe("010203406");
+    expect(normalizeBankNumber("   ")).toBeNull();
+    expect(normalizeBankNumber(null)).toBeNull();
+    expect(normalizeBankNumber("12345")).toBeNull();
+    expect(normalizeBankNumber("010203405x")).toBeNull();
+  });
+
+  it("formats 9-digit Cambodian account numbers in groups of three", () => {
+    expect(formatBankNumber("010203405")).toBe("010 203 405");
+    expect(formatBankNumber("010 203 406")).toBe("010 203 406");
+    expect(formatBankNumber("123456")).toBe("123456");
   });
 });

@@ -213,6 +213,7 @@ export function toAccount(row: Row): Account {
     isActive: bool(row, "is_active"),
     includeInNetWorth: bool(row, "include_in_net_worth"),
     sortOrder: int(row, "sort_order", 0),
+    ...(row.bank_number !== undefined ? { bankNumber: nullableStr(row, "bank_number") } : {}),
   };
 }
 

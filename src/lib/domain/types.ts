@@ -53,6 +53,8 @@ export interface Account {
   isActive: boolean;
   includeInNetWorth: boolean;
   sortOrder: number;
+  /** Optional digits-only bank account number, remembered for statement and screenshot imports. */
+  bankNumber?: string | null;
 }
 
 /** A row from the `account_balances` view, where the balance is derived. */

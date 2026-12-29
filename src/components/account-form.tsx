@@ -9,7 +9,7 @@ import { CurrencyBadge } from "@/components/money-amount";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 import { createAccount, updateAccount } from "@/app/actions/accounts";
-import { ACCOUNT_PRESETS, ACCOUNT_TYPE_LABELS } from "@/lib/domain/accounts";
+import { ACCOUNT_PRESETS, ACCOUNT_TYPE_LABELS, formatBankNumber } from "@/lib/domain/accounts";
 import { ACCOUNT_TYPES, type Account, type AccountType } from "@/lib/domain/types";
 import { CURRENCIES, decimalAmount, money, type CurrencyCode } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -39,6 +39,9 @@ export function AccountForm({ account }: { account?: Account }) {
   const [currency, setCurrency] = useState<CurrencyCode>(account?.currency ?? "USD");
   const [openingBalance, setOpeningBalance] = useState(
     account ? formatMinorForInput(account.openingBalance, account.currency) : "",
+  );
+  const [bankNumber, setBankNumber] = useState(
+    account?.bankNumber ? formatBankNumber(account.bankNumber) : "",
   );
   const [includeInNetWorth, setIncludeInNetWorth] = useState(
     account?.includeInNetWorth ?? true,
@@ -70,6 +73,7 @@ export function AccountForm({ account }: { account?: Account }) {
       type,
       currency,
       openingBalance,
+      bankNumber: bankNumber.trim() === "" ? null : bankNumber.trim(),
       icon: icon.trim() === "" ? null : icon.trim(),
       color: color.trim() === "" ? null : color.trim(),
       includeInNetWorth,
@@ -226,6 +230,28 @@ export function AccountForm({ account }: { account?: Account }) {
               placeholder={currency === "KHR" ? "0" : "0.00"}
               className="field-input tabular text-sm"
             />
+          </div>
+
+          <div>
+            <label
+              htmlFor="account-bank-number"
+              className="text-ink-muted mb-2 block text-sm font-medium"
+            >
+              Bank account number <span className="normal-case">(optional)</span>
+            </label>
+            <input
+              id="account-bank-number"
+              type="text"
+              inputMode="numeric"
+              maxLength={30}
+              value={bankNumber}
+              onChange={(event) => setBankNumber(event.target.value)}
+              placeholder="010 203 405"
+              className="field-input tabular text-sm"
+            />
+            <p className="caption mt-1.5">
+              Remembered to match bank screenshots and PDF statements automatically.
+            </p>
           </div>
 
           <label className="flex items-center gap-2.5 text-sm">
